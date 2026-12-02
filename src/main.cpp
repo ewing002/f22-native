@@ -381,8 +381,9 @@ void updateCamera(float dt) {
     }
     if (m == VM_PADLOCK && W.lockTgt && !W.lockTgt->dead) {   // padlock: the head follows the target (0x29f81)
       V3 want = norm(rpos(interp(size_t(W.lockTgt - W.units.data())).pos) - gCamPos);
-      if (!gCamInit) gCamF = want;
-      gCamF = norm(gCamF + (want - gCamF) * std::min(1.0f, dt * 6));
+      // 0x29f81: the view direction moves towards the target by [0x29a9c] / 64 of the difference every frame; the view handler (0x2a083)
+      // sets it to 0x40 and the input step (0x538d8) takes one off, so the head is on the target within 1/64 (no smoothing)
+      gCamF = norm(cf + (want - cf) * (63.0f / 64));
       V3 u = up - gCamF * dot(up, gCamF);
       gCamUp = len(u) > 1e-4f ? norm(u) : cu;
     } else { gCamF = cf; gCamUp = cu; }
@@ -391,8 +392,16 @@ void updateCamera(float dt) {
   }
   if (m == VM_EXTERNAL) {                              // 0x29c5b: orbiting camera around the object
     gOrbDist = std::clamp(std::max(gOrbDist, s.radius + 0.5), 0.0, 104.0);   // 0x29bf5
-    D3 d = sim::dirOf(s.h - gOrbYaw * sim::ANG, -gOrbPitch * sim::ANG);
-    V3 c = rpos(s.pos - d * gOrbDist);
+    // the original's three rotations of the vector (0, 0, -distance) (0x29c65..0x29dce): theta = the camera yaw relative to the object's
+    // heading; yaw by -theta, then pitch by -pitch * cos(theta), then roll by pitch * sin(theta) (the camera pitch is shared out between
+    // the pitch and roll axes by the azimuth); the object's own pitch and roll are not used
+    double th = gOrbYaw * sim::ANG - s.h, ap = gOrbPitch * sim::ANG;
+    double A = -th, B = -std::cos(th) * ap, Cc = std::sin(th) * ap;
+    D3 v{0, 0, -gOrbDist};
+    v = {v.x * std::cos(A) + v.z * std::sin(A), v.y, v.z * std::cos(A) - v.x * std::sin(A)};
+    v = {v.x, v.y * std::cos(B) + v.z * std::sin(B), v.z * std::cos(B) - v.y * std::sin(B)};
+    v = {v.x * std::cos(Cc) - v.y * std::sin(Cc), v.y * std::cos(Cc) + v.x * std::sin(Cc), v.z};
+    V3 c = rpos(s.pos + v);
     groundClamp(c, s.missile ? 10.0f : 0.5f);
     lookAt(c, pos);
   } else {                                             // VM_FLYBY (0x2a11d / 0x2a09f): stationary camera in front of the object

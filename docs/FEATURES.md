@@ -454,8 +454,11 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   action 3 / 7 / 8 / 9, squares otherwise; the current one white; the number beside it); attack = aircraft and missiles.
   Not done: the symbol of an unidentified contact (0x1e015, a square), the colours of palette index 0x52e71 / [0x55aea] are guessed (gray for a
   target-less missile), the launch-zone gauge's exact place (0x2065b) and the radar-off blanking of the attack page.
-- Views: the external camera's orbit angles are tied to the aircraft's heading in a simplified way (the details of the original
-  0x29c5b matrix chain are not clear); the padlock smoothing is estimated.
+- Views: the external camera (0x29c5b) follows the original chain: the vector (0, 0, -distance) is turned by -theta in yaw (theta = the camera
+  yaw minus the object's heading), then by -pitch * cos(theta) in pitch and pitch * sin(theta) in roll; the object's own pitch and roll are not used.
+  The camera looks at the object without roll. The padlock (0x29f81) turns the head to the target by 63/64 of the difference at once (no smoothing).
+  The flyby (0x2a09f) and the virtual cockpit head (0x29e4c) were already the same as the original's rotation order.
+  Not done: the looking-down glance of the cockpit view (up arrow, [0x29aa0]) and the camera roll of the padlock (kept from the aircraft's).
 - Wingman: in the missions the F-22 (`wing` = 1) in the player's group (7) is the wingman; because of the player's
   own side code (2) it used to fly without a leader, now it comes in the player's formation. The commands follow the meaning of the
   original's scripts (0x3796c, 0x37998, 0x379ac, 0x379c4, 0x379d0) with the states of the native AI
