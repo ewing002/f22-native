@@ -186,7 +186,7 @@ void loadAll() {
   check(IdHd, gOpt.hd != 0);
   check(IdFull, gOpt.full != 0);
   check(IdIntro, iniGet(L"skipintro", L"0") == L"1");
-  check(IdAiVm, iniGet(L"aivm", L"0") == L"1");
+  check(IdAiVm, iniGet(L"aivm", L"1") == L"1");
   std::wstring sz = iniGet(L"size", L"1280 x 720");
   int sel = 1;
   for (int i = 0; i < NSIZES; i++) if (sz == SIZES[i]) sel = i;
@@ -242,7 +242,7 @@ void play() {
   if (sel >= 0 && sel < NSIZES) std::swscanf(SIZES[sel], L"%d x %d", &w, &h);
   a += L" --size " + std::to_wstring(w) + L"x" + std::to_wstring(h);
   if (checked(IdIntro)) a += L" --nointro";
-  if (checked(IdAiVm)) a += L" --aivm";
+  if (!checked(IdAiVm)) a += L" --native-ai";
   if (run(a, false, nullptr)) DestroyWindow(gWnd);
 }
 
@@ -313,7 +313,7 @@ void build() {
   add(IdHd, L"BUTTON", L"HD textures", BS_AUTOCHECKBOX | WS_TABSTOP);
   add(IdFull, L"BUTTON", L"Fullscreen (Alt+Enter)", BS_AUTOCHECKBOX | WS_TABSTOP);
   add(IdIntro, L"BUTTON", L"Skip the intro videos", BS_AUTOCHECKBOX | WS_TABSTOP);
-  add(IdAiVm, L"BUTTON", L"Original AI scripts (experimental)", BS_AUTOCHECKBOX | WS_TABSTOP);
+  add(IdAiVm, L"BUTTON", L"Original AI scripts (default)", BS_AUTOCHECKBOX | WS_TABSTOP);
   add(IdSizeLabel, L"STATIC", L"Window size:", SS_LEFT);
   HWND cb = add(IdSize, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP);
   add(IdControls, L"BUTTON", L"Controls...", BS_PUSHBUTTON | WS_TABSTOP);

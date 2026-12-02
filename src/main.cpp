@@ -62,7 +62,7 @@ bool gAutotest = false;
 enum AppState { APP_MENU, APP_FLIGHT };
 bool gDumpTexMode = false;                           // --dumptex: dump the original textures to the textures folder
 bool gForceHd = false;                                // --hd: HD textures (regardless of the saved setting)
-bool gAiVm = false;                                  // --aivm: air AI driven by the original scripts (experimental)
+bool gAiVm = true;                                   // the air AI runs the original scripts (default); --native-ai: the native state machine
 bool gAiFlight = false;                              // --aiflight
 bool gAiVmTest = false;                            // --aivmtest
 std::string gVideoTest;                            // --videotest FILE: play one video with screenshots
@@ -2303,6 +2303,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     else if (a == "--flowtest") gFlowTest = true;
     else if (a == "--nointro") gNoIntro = true;
     else if (a == "--aivm") gAiVm = true;
+    else if (a == "--native-ai") gAiVm = false;
     else if (a == "--hd") gForceHd = true;
     else if (a == "--dumptex") { gDumpTexMode = true; gDirect = true; gNoIntro = true; }
     else if (a == "--aiflight") { gAiFlight = true; gAutotest = true; gDirect = true; }

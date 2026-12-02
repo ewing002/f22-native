@@ -90,7 +90,7 @@ Command line:
 ```
 f22native.exe                       original menu: quick mission, campaigns, briefing, map
 f22native.exe C03M01                start a mission directly (no menu)
-f22native.exe --aivm                experimental: air AI and ground defences run the original AI bytecode scripts
+f22native.exe --native-ai           the native (hand-written) AI instead of the original scripts (default: original scripts)
 f22native.exe --hd                  HD (upscaled) textures
 f22native.exe --res <RESOURCE.RES>  use another game data path
 f22native.exe --exe <F22.EXE>       use another original program path

@@ -379,6 +379,8 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   touchdown (0x2b555), the missiles (0x39de5), the bullets (0x4101c) all work this way (the native AI aircraft use the same test - an own addition, see "Known approximations"). The drawn terrain mesh shows exactly this
   surface (the exact height at every grid point, with the same diagonal), so the ground seen and the collision agree.
 
+- **AI (default):** the air AI and the ground defences run the original AI bytecode scripts. `--native-ai` (launcher: untick "Original AI scripts") selects the older hand-written state machine.
+
 ## Launching the aircraft of a group (original rules, 0x36c60 / 0x37295 / 0x2b6b8)
 - Initial state (0x36c60, the ORF loader): a dormant aircraft (+0x19) stays parked, an air start (+0x1b) flies its route, a group
   leader (+0x15 = 0) starts taxiing at once from the start of its own taxi route (0x26c5d), a wingman stays parked.
