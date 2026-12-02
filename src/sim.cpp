@@ -1029,7 +1029,7 @@ void World::fire(Unit* from, int wi, Unit* tgt, double hdg, double pitch, int32_
   firedBy[from->side & 15]++;
   if (from->target == player) musShotsAtPlayer += 4; else if (from->side & 8) musShotsFriendly += 4;   // 0x399a1 / 0x399b0
   if (tgt && tgt->isPlayer) say("MISSILE LAUNCH! (G: countermeasures)", 2.5f);   // 0x39250
-  snd(SND_MISSILE, from->pos, 255, from->isPlayer ? 1.0 : 1.25);           // 0x39967 / 0x3a78d
+  snd(SND_MISSILE, from->pos, 255, 1.0);                 // 0x39967 / 0x39c21: frequency 0x10000 for every launcher (0x3a78d is the chaff)
   if (tgt && tgt->isPlayer) snd(SND_LAUNCH_WARN, from->pos, 0xEB, 1, false);   // 0x39b1f
   missiles.push_back(m);
 }
@@ -1044,10 +1044,19 @@ void World::fireGun(Unit* from, D3 dir, D3 vel, int speedRaw, bool aaa) {
   if (aaa || !from->isPlayer || (stepNo & 7) == 0) snd(aaa ? SND_AAA : SND_GUNS, from->pos, 255);   // 0x3a3f7 / 0x3a19b
 }
 
-void World::countermeasures() {                           // 0x276f7: one flare and one chaff
-  if (flares > 0 || chaff > 0) snd(SND_FLARE, player->pos, 0xC8);   // APPROXIMATION: the call site is not known
-  if (flares > 0) { flares--; decoys.push_back({player->pos, 200, 0, now}); }
-  if (chaff > 0) { chaff--; decoys.push_back({player->pos + D3{0, -1, 0}, 200, 1, now}); }
+// 0x3a5da (flare, list 0x391b4) / 0x3a722 (chaff, list 0x391b8): the decoy lives 200 steps; its sound is sound 6 (MISSLE.WAV)
+// at frequency 0x18000 (flare) / 0x14000 (chaff), volume 0xFF - (distance from the camera >> 17), i.e. silent at 510 wu.
+// (FLARE.WAV, sound 23, is loaded by the original but never played.)
+void World::dropDecoy(const Unit& u, bool flare) {
+  decoys.push_back({flare ? u.pos : u.pos + D3{0, -1, 0}, 200, flare ? 0 : 1, now});
+  Sfx s{SND_MISSILE, u.pos, 0xFF, flare ? 1.5 : 1.25, true, ""};
+  s.range = 510;
+  sfx.push_back(s);
+}
+
+void World::countermeasures() {                           // 0x276f7: 0x3a87c (a flare, if any left), then 0x3a8af (a chaff)
+  if (flares > 0) { flares--; dropDecoy(*player, true); }
+  if (chaff > 0) { chaff--; dropDecoy(*player, false); }
 }
 
 void World::stepMissiles() {
@@ -1381,7 +1390,7 @@ void World::stepAI(Unit& u) {
   // missile reaction (0x257e9): skill >= 2, every 128 steps countermeasure + evasion
   if ((u.incomingIR || u.incomingRadar) && u.skill >= 2 && stepNo - u.flareCd >= 128) {
     u.flareCd = stepNo;
-    decoys.push_back({u.pos, 200, u.incomingIR ? 0 : 1, now});
+    dropDecoy(u, u.incomingIR);                          // 0x25806: IR warning -> flare (0x3a5da), otherwise chaff (0x3a722)
     startEvade(u);
   }
   u.incomingIR = u.incomingRadar = false;
@@ -1687,8 +1696,8 @@ void World::step(const Controls& cIn) {
           double r = len(wdelta(m.pos, player->pos));
           if (r < best) { best = r; kind = wdef[m.w].seeker == 1 ? 0 : 1; }
         }
-      if (kind == 0 && flares > 0) { flares--; decoys.push_back({player->pos, 200, 0, now}); }
-      if (kind == 1 && chaff > 0) { chaff--; decoys.push_back({player->pos, 200, 1, now}); }
+      if (kind == 0 && flares > 0) { flares--; dropDecoy(*player, true); }    // 0x2b887 -> 0x3a87c
+      if (kind == 1 && chaff > 0) { chaff--; dropDecoy(*player, false); }    // 0x2b896 -> 0x3a8af
     }
   }
   player->incomingIR = player->incomingRadar = false;

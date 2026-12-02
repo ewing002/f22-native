@@ -87,11 +87,7 @@ struct AiBridge::Impl {
     host.slotAt = [this](const OUnit& u, int32_t& a, int32_t& b) { uint32_t p = uint32_t(u.get(of::SLOT_REC)); a = p ? i32(p + 0xc) : 0; b = p ? i32(p + 0x10) : 0; };
     host.slotVec = [this](const OUnit& u, int32_t v[3]) { uint32_t p = uint32_t(u.get(of::SLOT_REC)); for (int k = 0; k < 3; k++) v[k] = p ? i32(p + 4 * k) : 0; };
     host.groupLeader = [this](int idx) { return idx >= 0 && idx < OGroups::N ? groups.leader[idx] : 0u; };
-    host.spawnShot = [this](bool flare) {                      // 0x3a5da / 0x3a722: decoy
-      Unit& u = W->units[cur];
-      W->decoys.push_back({u.pos, 200, flare ? 0 : 1, W->now});
-      W->snd(SND_FLARE, u.pos, 0xff);
-    };
+    host.spawnShot = [this](bool flare) { W->dropDecoy(W->units[cur], flare); };   // 0x3a5da flare / 0x3a722 chaff
     host.radio = [this](int n) {                               // 0x37169: only if the aircraft's leader is the player
       OUnit& r = recs[cur];
       if (!W->player || uint32_t(r.get(of::LEADER)) != ptrOf(W->player) || n < 0 || n > 4) return;

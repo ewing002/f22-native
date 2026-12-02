@@ -1357,7 +1357,8 @@ void audioFrame() {
       float wu = len(d) / float(sim::WU_M);
       bool own = sim::len(sim::wdelta(e.pos, P.pos)) < 3;
       // own aircraft sound (0x2d7ec): in the cockpit the base volume, outside by distance (>>14); others: >>15
-      float fall = own ? (gCockpit ? 1.0f : std::max(0.0f, 1 - wu / 64)) : std::max(0.0f, 1 - wu / 128);
+      float fall = e.range > 0 ? std::max(0.0f, 1 - wu / float(e.range))   // the sound's own range (decoys: 0xFF - distance >> 17)
+                 : own ? (gCockpit ? 1.0f : std::max(0.0f, 1 - wu / 64)) : std::max(0.0f, 1 - wu / 128);
       vol *= fall;
       if (!own || !gCockpit) pan = panOf(d);
       if (vol <= 0.01f) continue;

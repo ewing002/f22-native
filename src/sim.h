@@ -116,7 +116,7 @@ struct Radio { std::string text, wav; };
 enum SndId { SND_FLYBY = 1, SND_EXPLODE = 2, SND_YEEHAW = 4, SND_MISSILE = 6, SND_ENGINE = 7, SND_GEAR_WARN = 8, SND_GEAR = 9,
              SND_SCREECH = 10, SND_GUNS = 11, SND_BEEP = 14, SND_TONE = 15, SND_LAUNCH_WARN = 16, SND_AAA = 22, SND_FLARE = 23,
              SND_BRAKE = 24, SND_FLAPS = 25, SND_BAY = 26, SND_RADIO = 38 };
-struct Sfx { int id; D3 pos; int vol; double pitch; bool positional; std::string wav; };
+struct Sfx { int id; D3 pos; int vol; double pitch; bool positional; std::string wav; double range = 0; };   // range > 0: silent at this distance (wu) from the camera
 
 struct Controls {                  // the player's input for one step (original ranges)
   int stickX = 0, stickY = 0, rudder = 0;   // -127..127; stickY > 0 = pull
@@ -263,6 +263,7 @@ class World {
   void snd(int id, D3 p, int vol, double pitch = 1, bool positional = true, const std::string& wav = "") {
     sfx.push_back({id, p, vol, pitch, positional, wav});
   }
+  void dropDecoy(const Unit& u, bool flare);   // 0x3a5da flare / 0x3a722 chaff: the decoy and its sound
 
  private:
   void respond(Trigger& t);

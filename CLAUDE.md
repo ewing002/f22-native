@@ -66,5 +66,5 @@ ground test = max of four corners (0x5271a) then interpolated height (0x52796); 
 
 ## Open items
 - Original VM-driven AI is experimental: it does not yet replace the native AI by default (the owner's comparison with the original game is missing).
-- Create-mission generator, MFD ring radii, flare/chaff sound call site, sun size are approximations (see `docs/FEATURES.md`). OCV040 plays at takeoff (0x2b631); OCV030 / OCV031 are never played by the original.
+- Create-mission generator, MFD ring radii, sun size are approximations (see `docs/FEATURES.md`). OCV040 plays at takeoff (0x2b631); OCV030 / OCV031 / FLARE.WAV are never played by the original; decoys sound MISSLE.WAV pitched up (0x3a5da / 0x3a722).
 - Multiplayer is out of scope.

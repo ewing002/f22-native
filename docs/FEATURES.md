@@ -199,6 +199,14 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   not referenced by any code, and `ocv031.wav` (0x22eaf, the last name of the sound table) is not loaded - the loader 0x22edd
   stops at `eject.wav` (0x22ea5). So they stay silent here too.
 
+### Countermeasure sound (0x3a5da / 0x3a722)
+- Every flare and chaff release plays sound 6 (`MISSLE.WAV`) pitched up: flare at frequency 0x18000 (1.5x), chaff at 0x14000
+  (1.25x), volume 0xFF - (distance from the camera >> 17), so it fades out at about 510 wu. This holds for the player's key
+  (0x276f7 -> 0x3a87c flare, 0x3a8af chaff, each only if any is left), the player's automatic release (0x2b868) and the AI
+  (0x25806). `FLARE.WAV` (sound 23) is loaded by the original (0x2301d) but never played, so it is silent here too.
+- The missile launch sound is the same `MISSLE.WAV` at frequency 0x10000 for every launcher (0x39967 / 0x39c21); the earlier 1.25x
+  for AI launches came from misreading 0x3a78d, which is the chaff.
+
 ### Medals (0x160a0 screen, 0xfe3d allocation)
 - In the original every medal is awarded for completing a campaign: AIR MEDAL for the 1st, FLYING CROSS for the 2nd,
   SILVER STAR for the 3rd, AIR FORCE CROSS for the 4th, PRESIDENT UNIT CITATION for the 5th campaign (names: 0x15f40,
@@ -429,7 +437,6 @@ The HUD instruments – as in the original – are only visible in the F2 views.
 - Joystick (winmm): it uses the first detected device that is not an XInput controller, with an 8 % dead zone by default; the default button layout is our own (the original `JOYPORT.DRV` driver is DOS-based, its calibration menu is not there), and everything can be rebound (see above). I have not tried it with a real joystick. Test: `f22native.exe --joytest` (joytest.txt: detection and a 5 s sampling).
 - Game controller: XInput (loaded at run time from the system DLL), the first connected device; old DirectInput controllers (e.g. PlayStation) show up on the winmm joystick path if Windows handles them, and can be set up there. Not tried by hand.
 - Shadows: flat projections of the units onto the ground plane under them (no shadows on other objects). They are drawn after the terrain and the runways but before every other model, so a building or aircraft in front of a shadow covers it (issue #1: drawn after the models, the shadows' depth bias let them show through buildings, more so from far away).
-- Sound: the position of the countermeasure release sound (FLARE.WAV) is estimated.
 - Time of day: the size of the sun / moon disc is estimated (the original SUN.PAK quad is scaled by the drawing routine); the size of the cloud texture
   (16 wu / texel) is estimated; the own PAL palettes of regions 1–3 do not match the tiles by index,
   so there too we use the mapping fitted from region 4.
