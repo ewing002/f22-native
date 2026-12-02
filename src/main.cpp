@@ -496,7 +496,7 @@ void render(int Wd, int Ht) {
   for (auto& m : W.missiles) items.push_back({mMissile[m.w], rpos(m.pos), attitude(m.hdg, m.pitch, 0), 1});
   if (W.chute.on) {                                    // ejected pilot (0x2296c / 0x22974)
     static Model* mPar[2] = {gModels->get("PAR_H00A"), gModels->get("PAR_H00B")};
-    Model* pm = mPar[W.now - W.chute.t0 > 2.0f ? 1 : 0];
+    Model* pm = mPar[W.chute.phase >= 1 ? 1 : 0];
     if (pm) items.push_back({pm, rpos(W.chute.pos), attitude(W.chute.hdg, 0, 0), 1});
   }
   for (auto& b : W.bullets) {
@@ -1926,7 +1926,7 @@ struct AutoTest {
         if (phase == 3) std::fprintf(log, "eject: ejected=%d chute=%d vel=(%.2f,%.2f,%.2f)\n", W.ejected, int(W.chute.on), W.chute.vel.x, W.chute.vel.y, W.chute.vel.z);
         if (phase == 40) { shot = true; shotName = "eject_1"; }
         if (phase == 200) { shot = true; shotName = "eject_2"; }
-        if (phase % 100 == 0) std::fprintf(log, "t=%.1f chute y=%.1f ground=%.1f vy=%.3f plane crashed=%d\n", W.now, W.chute.pos.y, W.groundWU(W.chute.pos.x, W.chute.pos.z), W.chute.vel.y, W.crashed);
+        if (phase % 100 == 0) std::fprintf(log, "t=%.1f chute phase=%d y=%.1f ground=%.1f vy=%.3f vh=%.3f plane crashed=%d\n", W.now, W.chute.phase, W.chute.pos.y, W.groundWU(W.chute.pos.x, W.chute.pos.z), W.chute.vel.y, std::hypot(W.chute.vel.x, W.chute.vel.z), W.crashed);
         if (phase == 1200) { next("eject_done"); return false; }
         break;
       }

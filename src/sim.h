@@ -227,7 +227,8 @@ class World {
   Unit* lockTgt = nullptr;
   std::vector<Unit*> shootList;
   // ejection (Ctrl+J, 0xe310): the pilot is a separate object (PAR_H00A, with open parachute PAR_H00B), the camera follows him
-  struct Chute { bool on = false; D3 pos, vel; double hdg = 0; float t0 = 0; } chute;
+  // phase: 0 seat / free fall (0xdda7), 1 the canopy opens, 64 steps (0xd6f2), 2 descent (0xd928), 3 on the ground
+  struct Chute { bool on = false; D3 pos, vel; double hdg = 0; float t0 = 0; int phase = 0, tick = 0; double tilt = 0; } chute;
   int ejected = 0;                  // [0x52e6e]
   // per-mission pilot counters (0x2a330 + 0x1c·i, incremented by 0x2a530)
   struct Tally { int bulletsFired = 0, bulletsHit = 0, missilesFired = 0, missilesHit = 0, jdamFired = 0, jdamKills = 0; bool landed = false; } tally;

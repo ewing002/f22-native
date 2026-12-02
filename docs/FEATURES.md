@@ -284,8 +284,15 @@ The HUD instruments – as in the original – are only visible in the F2 views.
 ### Ejection (Ctrl+J, 0xe310)
 - Only in the air, once. EJECT.WAV, the pilot (PAR_H00A, after 2 s PAR_H00B) leaves with the aircraft's speed and
   a 0.5 wu/step kick in the aircraft's "up" direction; in the external view the camera follows him; the aircraft becomes a crashing wreck
-  (0x2bbc2), with 2–33 pieces of debris (0x317b4). APPROXIMATION: the time of the parachute opening and the descent rate
-  (about 7 m/s) are estimated.
+  (0x2bbc2), with 2–33 pieces of debris (0x317b4).
+- The pilot's flight follows the original handlers (units 1/65536 wu per step): seat / free fall (0xdda7): gravity 0x51 per step down to
+  a vertical speed of -0x5800, no horizontal drag; the pitch / roll (the aircraft's at the moment of ejection) are damped by 0x2ee0 of
+  0x1000000 (360 deg) per step. The canopy opens (0xe016) once both are under 90 deg, the vertical speed is below -1000 and the ground
+  is within 10000 wu. Opening (0xd6f2, 64 steps): vertical speed toward -0x42aa by at most 200 per step, the horizontal speed brakes by at
+  most 256 per step while it is above 2000 (max + min / 4); descent (0xd928): the same vertical speed, horizontal braking by at most
+  128 per step. A pilot reaching the ground in the seat phase stays there. The canopy's model morph (0xe4dd, several intermediate
+  models) and the pilot's tumble / swing animation are not drawn: the pilot model changes to the open canopy at the opening phase.
+  Not done: the mission end after landing (0xe567: [0x532b9] = 5).
 
 ### Mission goals (M, [0x531cb] -> 0x2431e)
 - During flight at the top of the screen: title (MISSION GOALS / MISSION FAILED / MISSION COMPLETED), then PRIMARY /

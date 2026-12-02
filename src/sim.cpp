@@ -430,6 +430,11 @@ void World::eject() {
   apMode = 0;
   snd(29, player->pos, 0xC8, 1, false);
   chute.on = true; chute.pos = player->pos; chute.vel = v + up * 0.5; chute.hdg = player->hdg; chute.t0 = now;
+  chute.phase = 0; chute.tick = 0;
+  {                                                       // the pilot's pitch / roll (+0x28 / +0x2c) start as the aircraft's; the seat phase damps them
+    D3 lu = norm(D3{0, 1, 0} - f * f.y);
+    chute.tilt = std::max(std::fabs(std::asin(std::clamp(f.y, -1.0, 1.0))), std::acos(std::clamp(dot(up, lu), -1.0, 1.0)));
+  }
   // the aircraft's handler becomes that of the falling wreck (+0x53 = 0x2bbc2), 2..33 debris pieces (0x317b4); the impact is not a crash (0x2b23b)
   player->speed = len(v);
   killEv.push_back({int(player - units.data()), true, 2 + rnd(32)});
@@ -1652,15 +1657,30 @@ void World::step(const Controls& cIn) {
   if (!crashed && !ejected) autopilot(c);
   if (chute.on) {                                          // the pilot: free fall, then slow descent with an open parachute
     double gh = groundWU(chute.pos.x, chute.pos.z);
-    if (chute.pos.y > gh) {
-      chute.vel.y -= 81.0 / 65536;                         // gravity (as for the aircraft)
-      if (now - chute.t0 > 2.0f) {                         // the parachute opens after 2 s (APPROXIMATION: the original's 0xe4dd timing is not known)
-        chute.vel.x *= 0.96; chute.vel.z *= 0.96;
-        chute.vel.y += (-0.026 - chute.vel.y) * 0.1;      // about 5 m/s descent (APPROXIMATION)
+    if (chute.phase < 3) {
+      // The pilot object's handlers (units 1/65536 wu per step). Seat (0xdda7): gravity 0x51 per step down to -0x5800, no drag; the
+      // pitch / roll are damped by 0x2ee0 (of 0x1000000 = 360 deg) per step. It turns into the opening phase (0xe016) once both are
+      // under 90 deg, the vertical speed is below -1000 and the ground is within 10000 wu. Opening (0xd6f2, 64 steps) and descent
+      // (0xd928): vertical speed toward -0x42aa by at most 200 per step; horizontal speed brakes by at most 256 per step while above
+      // 2000 (max + min / 4) in the opening, by at most 128 per step in the descent.
+      auto toward = [](double v, double target, double lim) { return v + std::clamp(target - v, -lim, lim); };
+      constexpr double K = 1.0 / 65536;
+      if (chute.phase == 0) {
+        if (chute.vel.y > -0x5800 * K) chute.vel.y -= 0x51 * K;
+        chute.tilt = std::max(0.0, chute.tilt - 0x2ee0 * (2 * PI / 0x1000000));
+      } else {
+        chute.vel.y = toward(chute.vel.y, -0x42aa * K, 200 * K);
+        double ax = std::fabs(chute.vel.x), az = std::fabs(chute.vel.z);
+        if (chute.phase == 2 || std::max(ax, az) + std::min(ax, az) / 4 > 2000 * K) {
+          double lim = (chute.phase == 1 ? 256 : 128) * K;
+          chute.vel.x = toward(chute.vel.x, 0, lim); chute.vel.z = toward(chute.vel.z, 0, lim);
+        }
+        if (chute.phase == 1 && ++chute.tick >= 64) chute.phase = 2;
       }
       chute.pos += chute.vel;
       wrapPos(chute.pos);
-      if (chute.pos.y < gh) { chute.pos.y = gh; chute.vel = {0, 0, 0}; }
+      if (chute.pos.y <= gh) { chute.pos.y = gh; chute.vel = {0, 0, 0}; chute.phase = 3; }
+      else if (chute.phase == 0 && chute.tilt < PI / 2 && chute.vel.y < -1000 * K && chute.pos.y - gh <= 10000) { chute.phase = 1; chute.tick = 0; }
     }
   }
   stickX = c.stickX; stickY = c.stickY;
