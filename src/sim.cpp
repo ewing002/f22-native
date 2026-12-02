@@ -287,7 +287,7 @@ void World::restart() {
   if (ai_) ai_->dirty = true;
   units = units0_;
   missiles.clear(); bullets.clear(); decoys.clear(); blasts.clear(); msgs.clear(); runways_.clear();
-  chute = Chute{}; ejected = 0; tally = Tally{};
+  chute = Chute{}; ejected = 0; endEv = 0; pilotKilled = false; tally = Tally{};
   now = 0; airborneT_ = -1e9f; stepNo = 0; kills = 0; crashed = 0; playerAirKills = playerGroundKills = 0; apMode = 0; playerWp = 0;
   std::memset(goalDone, 0, sizeof goalDone); std::memset(firedBy, 0, sizeof firedBy);
   std::memset(globalEv_, 0, sizeof globalEv_);
@@ -1679,7 +1679,15 @@ void World::step(const Controls& cIn) {
       }
       chute.pos += chute.vel;
       wrapPos(chute.pos);
-      if (chute.pos.y <= gh) { chute.pos.y = gh; chute.vel = {0, 0, 0}; chute.phase = 3; }
+      if (chute.pos.y <= gh) {
+        chute.pos.y = gh;                                  // 0xd8c3 (opening: only clamped to the ground)
+        if (chute.phase != 1) {
+          chute.vel = {0, 0, 0};
+          if (chute.phase == 0) { pilotKilled = true; endEv = 2; }   // 0xdfad..0xdfdc: the seat hits the ground -> 0xe567(1): [0x23969] = 1, event 5
+          else endEv = 1;                                  // 0xdac7..0xdb05: touchdown under the canopy -> 0xe567(0): event 5
+          chute.phase = 3;
+        }
+      }
       else if (chute.phase == 0 && chute.tilt < PI / 2 && chute.vel.y < -1000 * K && chute.pos.y - gh <= 10000) { chute.phase = 1; chute.tick = 0; }
     }
   }

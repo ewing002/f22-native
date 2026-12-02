@@ -1927,7 +1927,7 @@ struct AutoTest {
         if (phase == 40) { shot = true; shotName = "eject_1"; }
         if (phase == 200) { shot = true; shotName = "eject_2"; }
         if (phase % 100 == 0) std::fprintf(log, "t=%.1f chute phase=%d y=%.1f ground=%.1f vy=%.3f vh=%.3f plane crashed=%d\n", W.now, W.chute.phase, W.chute.pos.y, W.groundWU(W.chute.pos.x, W.chute.pos.z), W.chute.vel.y, std::hypot(W.chute.vel.x, W.chute.vel.z), W.crashed);
-        if (phase == 1200) { next("eject_done"); return false; }
+        if (phase == 2400 || (phase > 10 && W.endEv)) { std::fprintf(log, "eject end: endEv=%d phase=%d pilotKilled=%d t=%.1f failed=%d\n", W.endEv, W.chute.phase, int(W.pilotKilled), W.now, int(W.missionFailed())); next("eject_done"); return false; }
         break;
       }
       // ---- Create Mission (--createtest): check of an assembled mission
@@ -2882,6 +2882,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
         if (useP && gInput.padAx[AX_THROTTLE].axis) thr(gPad.axis(gInput.padAx[AX_THROTTLE], 0), gPadLastThr);
       }
     }
+    if (W.endEv && !gDirect) { W.endEv = 0; gWantEnd = true; }   // the pilot is down (0xe567 -> event 5, 0x5475b): the end screen comes at once
     if (gWantEnd) {                                      // end of mission -> debriefing
       gWantEnd = false;
       gMenu.missionEnded(missionResult());

@@ -230,6 +230,8 @@ class World {
   // phase: 0 seat / free fall (0xdda7), 1 the canopy opens, 64 steps (0xd6f2), 2 descent (0xd928), 3 on the ground
   struct Chute { bool on = false; D3 pos, vel; double hdg = 0; float t0 = 0; int phase = 0, tick = 0; double tilt = 0; } chute;
   int ejected = 0;                  // [0x52e6e]
+  int endEv = 0;                    // mission-end event 5 (0xe567 -> 0x5475b): the pilot touched down (1) or hit the ground in free fall (2); the flight loop shows the end screen
+  bool pilotKilled = false;         // [0x23969] = 1: the pilot hit the ground in the seat phase (0xdfdc)
   // per-mission pilot counters (0x2a330 + 0x1c·i, incremented by 0x2a530)
   struct Tally { int bulletsFired = 0, bulletsHit = 0, missilesFired = 0, missilesHit = 0, jdamFired = 0, jdamKills = 0; bool landed = false; } tally;
   int missionScore(bool campaign) const;   // 0x105c0
@@ -248,7 +250,7 @@ class World {
   const std::vector<std::vector<Waypoint>>& routes() const { return routes_; }
   const std::vector<std::vector<TaxiNode>>& taxis() const { return taxis_; }
   bool primaryDone() const { return goalTotal[0] > 0 && goalDone[0] >= goalTotal[0] && goalDone[3] == 0; }
-  bool missionFailed() const { return goalDone[3] > 0 || crashed; }             // AI aircraft that crashed into the terrain (statistics)
+  bool missionFailed() const { return goalDone[3] > 0 || crashed || pilotKilled; }             // AI aircraft that crashed into the terrain (statistics)
   int refire = 0, bayLatch = 0, bayTimer = -1;
   int firedBy[16] = {};             // missiles fired per side (statistics)
   int crashed = 0;                  // 0 alive, 1 crashed

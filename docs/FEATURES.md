@@ -292,7 +292,9 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   most 256 per step while it is above 2000 (max + min / 4); descent (0xd928): the same vertical speed, horizontal braking by at most
   128 per step. A pilot reaching the ground in the seat phase stays there. The canopy's model morph (0xe4dd, several intermediate
   models) and the pilot's tumble / swing animation are not drawn: the pilot model changes to the open canopy at the opening phase.
-  Not done: the mission end after landing (0xe567: [0x532b9] = 5).
+- The mission ends at once when the pilot is down (0xe567 -> event 5 -> 0x5475b, then [0x52d60] = 1: the end screen): at the touchdown
+  under the canopy, or when the seat hits the ground in free fall (then also [0x23969] = 1: mission failed). Here the end screen is the
+  debriefing; the result is success if the primary goals are done, failed after a free-fall impact.
 
 ### Mission goals (M, [0x531cb] -> 0x2431e)
 - During flight at the top of the screen: title (MISSION GOALS / MISSION FAILED / MISSION COMPLETED), then PRIMARY /
