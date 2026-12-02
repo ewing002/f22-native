@@ -191,8 +191,13 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   `OCV032.WAV` (0x2749d), when it is pulled down to zero `OCV033.WAV` (0x274b7), when the landing gear retracts automatically
   `OCV047.WAV` (0x2db64). All three are implemented. The missions' radio messages (TWR, AWC, WNG… files) play
   from the events of the mission file, the replies to the wingman commands (WNG, 0x11..0x15) to the commands.
-- I did not find the call sites of the other OCV files (`OCV030`, `OCV031`, `OCV040`) in the code; the sound
-  identifier of `OCV040` (5) exists, but no playing code refers to it directly.
+- `OCV040.WAV` (sound 5, loaded into [0x65c74] by 0x22f03): the player's step routine 0x2b555 plays it the step the wheels
+  leave the ground (0x2b5e1 -> 0x2b631, volume 0xBE, frequency 0xEF9C / 0x10000), followed by the message " AIRBORNE"
+  (0x2b655: "<name> AIRBORNE", the name table 0x27c24 is empty in a single-player game, 0x231e6). Both at most every 200 timer
+  ticks ([0x2a428]), so a bounce on the runway does not repeat them. Implemented (it replaces the earlier own hint text).
+- `OCV030.WAV` and `OCV031.WAV` are never played by the original: the name `ocv030.wav` (0x27456, after OCV032 / OCV033) is
+  not referenced by any code, and `ocv031.wav` (0x22eaf, the last name of the sound table) is not loaded - the loader 0x22edd
+  stops at `eject.wav` (0x22ea5). So they stay silent here too.
 
 ### Medals (0x160a0 screen, 0xfe3d allocation)
 - In the original every medal is awarded for completing a campaign: AIR MEDAL for the 1st, FLYING CROSS for the 2nd,
@@ -424,8 +429,7 @@ The HUD instruments – as in the original – are only visible in the F2 views.
 - Joystick (winmm): it uses the first detected device that is not an XInput controller, with an 8 % dead zone by default; the default button layout is our own (the original `JOYPORT.DRV` driver is DOS-based, its calibration menu is not there), and everything can be rebound (see above). I have not tried it with a real joystick. Test: `f22native.exe --joytest` (joytest.txt: detection and a 5 s sampling).
 - Game controller: XInput (loaded at run time from the system DLL), the first connected device; old DirectInput controllers (e.g. PlayStation) show up on the winmm joystick path if Windows handles them, and can be set up there. Not tried by hand.
 - Shadows: flat projections of the units onto the ground plane under them (no shadows on other objects). They are drawn after the terrain and the runways but before every other model, so a building or aircraft in front of a shadow covers it (issue #1: drawn after the models, the shadows' depth bias let them show through buildings, more so from far away).
-- Sound: the position of the countermeasure release sound (FLARE.WAV) is estimated;
-  the call sites of the OCV030 / OCV031 / OCV040 sounds are unknown, these do not play.
+- Sound: the position of the countermeasure release sound (FLARE.WAV) is estimated.
 - Time of day: the size of the sun / moon disc is estimated (the original SUN.PAK quad is scaled by the drawing routine); the size of the cloud texture
   (16 wu / texel) is estimated; the own PAL palettes of regions 1–3 do not match the tiles by index,
   so there too we use the mapping fitted from region 4.

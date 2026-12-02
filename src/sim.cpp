@@ -288,7 +288,7 @@ void World::restart() {
   units = units0_;
   missiles.clear(); bullets.clear(); decoys.clear(); blasts.clear(); msgs.clear(); runways_.clear();
   chute = Chute{}; ejected = 0; tally = Tally{};
-  now = 0; stepNo = 0; kills = 0; crashed = 0; playerAirKills = playerGroundKills = 0; apMode = 0; playerWp = 0;
+  now = 0; airborneT_ = -1e9f; stepNo = 0; kills = 0; crashed = 0; playerAirKills = playerGroundKills = 0; apMode = 0; playerWp = 0;
   std::memset(goalDone, 0, sizeof goalDone); std::memset(firedBy, 0, sizeof firedBy);
   std::memset(globalEv_, 0, sizeof globalEv_);
   globalEv_[0] = true;                                     // mission start (0x54e3a: 3, 0)
@@ -664,7 +664,17 @@ void World::stepPlayer(const Controls& c) {
     if (!P.onGround) touchdown(gh);
     if (!crashed) playerGround(gh);
   } else {
-    if (P.onGround) { P.wasAirborne = true; say("Airborne! G: retract the gear", 3); }
+    if (P.onGround) {                                    // 0x2b5e1: the step the wheels leave the ground
+      P.wasAirborne = true;
+      // 0x2b60d: for the player at most every 200 timer ticks (120 Hz, [0x610e8] - [0x2a428]; a bounce does not repeat it):
+      // sound 5 = OCV040.WAV (0x6604e: volume 0xBE, frequency 0xEF9C / 0x10000), then the message "<name> AIRBORNE"
+      // (0x2b655; in a single-player game the name table 0x27c24 is cleared by 0x231e6, so only " AIRBORNE" remains)
+      if (now - airborneT_ >= 200.0f / 120.0f) {
+        airborneT_ = now;
+        snd(5, player->pos, 0xBE, 0xEF9C / 65536.0, false);
+        say(" AIRBORNE", 3);
+      }
+    }
     P.onGround = false;
     // 0x2b6b8: every step in the air, the next aircraft of the player's chain, if it is still parked, starts its takeoff run from
     // where it stands (script 0x374f4: TKOFF, then the climb and FORM). The missions put the player's wingman on the runway for this.

@@ -205,6 +205,7 @@ class World {
   std::vector<Msg> msgs;
   std::vector<Radio> radio;
   float now = 0;                    // s
+  float airborneT_ = -1e9f;         // [0x2a428]: the last "AIRBORNE" call (sound OCV040 + message, at most every 200 ticks)
   int stepNo = 0;
   // player flight state (original fields)
   D3 v;                             // velocity vector wu/step (+0xE9..)

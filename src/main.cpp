@@ -1330,7 +1330,7 @@ void missionAudioStart() {
 }
 // sound processing after one simulation step (40 Hz)
 void audioStep() {
-  if (!gAudioOn) { W.sfx.clear(); return; }
+  if (!gAudioOn) { for (auto& e : W.sfx) gSndCount[e.id & 63]++; W.sfx.clear(); return; }   // counted for the self-tests
   // engine (0x2ccc9): pitch from thrust, smoothed by 1/64
   {
     int p = std::min(W.thrAct >> 8, 101) - 59;
@@ -1344,11 +1344,11 @@ float panOf(V3 d) {
   return l < 1e-3f ? 0.0f : std::clamp(dot(d, r) / l * 0.8f, -0.8f, 0.8f);
 }
 void audioFrame() {
+  for (auto& e : W.sfx) gSndCount[e.id & 63]++;           // counted also without sound (self-tests)
   if (!gAudioOn) { W.sfx.clear(); return; }
   sim::Unit& P = *W.player;
   // sound events of the steps
   for (auto& e : W.sfx) {
-    gSndCount[e.id & 63]++;
     int s = sndSample(e.id, e.wav);
     if (s < 0) continue;
     float vol = e.vol / 255.0f, pan = 0;
@@ -1753,6 +1753,7 @@ struct AutoTest {
                  tag, W.now, P.onGround, W.crashed, sim::len(W.v) * 378.95, P.pos.y * 16,
                  (P.pos.y - W.groundWU(P.pos.x, P.pos.z)) * 16, P.pitch * 57.3, P.roll * 57.3, W.thrAct >> 8, W.thrCmd,
                  W.gearPos, W.lift, W.kills, W.crashWhy.c_str());
+    if (!W.msgs.empty()) std::fprintf(log, "    message: \"%s\"  OCV040 played x%d\n", W.msgs.back().text.c_str(), gSndCount[5]);
     for (auto& u : W.units)                               // the player's wingman (to check taxiing / take-off)
       if (!u.dead && u.cls == sim::C_AIR && u.leader == &P)
         std::fprintf(log, "    kisero: st=%d node=%d pos=(%.0f %.0f) y=%.0f hdg=%.0f speed=%.3f tav=%.0f\n", int(u.st), u.node, u.pos.x, u.pos.z, u.pos.y, u.hdg * 57.3, u.speed, sim::len(sim::wdelta(u.pos, P.pos)));
