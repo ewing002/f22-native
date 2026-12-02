@@ -175,6 +175,31 @@ void Hud::pcircle(float cx, float cy, float r, uint32_t c, int thick) {
   }
 }
 
+void Hud::pfilltri(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t c) {
+  int xa = int(std::floor(std::min({x0, x1, x2}))), xb = int(std::ceil(std::max({x0, x1, x2})));
+  int ya = int(std::floor(std::min({y0, y1, y2}))), yb = int(std::ceil(std::max({y0, y1, y2})));
+  float den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+  if (std::fabs(den) < 1e-6f) { pline(x0, y0, x1, y1, c); pline(x1, y1, x2, y2, c); return; }
+  for (int y = ya; y <= yb; y++)
+    for (int x = xa; x <= xb; x++) {
+      float px = x + 0.5f, py = y + 0.5f;
+      float a = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / den;
+      float b = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / den;
+      float g = 1 - a - b;
+      const float e = -0.02f;
+      if (a >= e && b >= e && g >= e) pset(x, y, c);
+    }
+  pline(x0, y0, x1, y1, c); pline(x1, y1, x2, y2, c); pline(x2, y2, x0, y0, c);
+}
+
+void Hud::pfillcircle(float cx, float cy, float r, uint32_t c) {
+  for (int y = int(std::floor(cy - r)); y <= int(std::ceil(cy + r)); y++)
+    for (int x = int(std::floor(cx - r)); x <= int(std::ceil(cx + r)); x++) {
+      float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+      if (dx * dx + dy * dy <= r * r + 0.25f) pset(x, y, c);
+    }
+}
+
 void Hud::pclear(int x, int y, int w, int h) {
   for (int j = std::max(0, y); j < std::min(h_, y + h); j++)
     for (int i = std::max(0, x); i < std::min(w_, x + w); i++) static_cast<uint32_t*>(bits_)[size_t(j) * w_ + i] = 0;

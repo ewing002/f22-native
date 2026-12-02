@@ -25,6 +25,8 @@ class Hud {
   void pline(float x0, float y0, float x1, float y1, uint32_t c, int thick = 1, bool dotted = false);
   void pcircle(float x, float y, float r, uint32_t c, int thick = 1);
   void pclear(int x, int y, int w, int h);
+  void pfilltri(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t c);   // filled triangle (the original's 0x47800)
+  void pfillcircle(float cx, float cy, float r, uint32_t c);                                // filled disc (0x29626)
   void ptext(const Font& f, int x, int y, const std::string& s, uint32_t c, int scale);
   int ptextW(const Font& f, const std::string& s, int scale) const;
   const uint32_t* bits() const { GdiFlush(); return static_cast<const uint32_t*>(bits_); }   // 0x00RRGGBB, top to bottom

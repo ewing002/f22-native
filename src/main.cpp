@@ -938,8 +938,14 @@ const int MFD_INNER[6][4] = {{20, 20, 108, 103}, {20, 20, 108, 103}, {18, 17, 10
 const char* MFD_BEZEL[6] = {"F22TOPS.PCX", "F22TOPLT.PCX", "F22SCRS.PCX", "F22SCRN.PCX", "F22SCRLT.PCX", "F22SCRBT.PCX"};
 Pic gBezel[6];
 bool gBezelLoaded = false;
-int gMfdRange = 1;                               // map scale: 10 / 20 / 40 / 80 nautical miles (S / X, 0x1ebb9)
-const int MFD_NM[4] = {10, 20, 40, 80};
+double gMfdScale = 1.25;                        // map scale [0x1c930] (0x14000 .. 0x640000): S / X change it by 0x1000 per step, with Shift by 0x4000 (0x5383c, 0x1ebb9)
+void mfdZoomStep() {                             // 0x53833 / 0x538a3: while S (in) / X (out) is held, every step; Shift makes the step four times bigger
+  if (curMode() != VM_MFD || gPaused || GetForegroundWindow() != gWnd) return;
+  double st = ((GetAsyncKeyState(VK_SHIFT) & 0x8000) ? 0x4000 : 0x1000) / 65536.0;
+  if (GetAsyncKeyState('S') & 0x8000) gMfdScale += st;
+  if (GetAsyncKeyState('X') & 0x8000) gMfdScale -= st;
+  gMfdScale = std::clamp(gMfdScale, 0x14000 / 65536.0, 0x640000 / 65536.0);
+}
 
 // the frame onto the 640x480 canvas: the inner rectangle should fall on the display rectangle
 void drawBezel(int page) {
@@ -992,25 +998,38 @@ void drawMfd(Hud& H, int Wd, int Ht, int page, bool tex = false) {
   H.setClip(int(X(R[0])), int(Y(R[1])), int(X(R[2])), int(Y(R[3])));
   double hdgDeg = std::fmod(P.hdg * 180 / sim::PI + 720, 360.0);
 
-  // heading-up map (0x1dbb9 / 0x20ae5): world -> display
+  // heading-up map (0x1dbb9 / 0x20ae5 / 0x1e50f): world -> display. [0x1c930] is the scale (gMfdScale, 1.25 .. 100); a world unit is
+  // scale / 256 pixels of the 320 x 240 layout (0x1d8e5: [0x1c934] = 256 * scale); the own aircraft is at the centre, up = ahead.
   D3 fh = sim::dirOf(P.hdg, 0), rh = sim::cross(D3{0, 1, 0}, fh);
-  auto scope = [&](float ocx, float ocy, float Rpx, uint32_t ringC) {
-    double nm = MFD_NM[gMfdRange];
-    float k = float(Rpx / (nm * 380));
-    // compass: 12 marks every 30°, rotated by the aircraft heading (0x20b73)
-    static const char* LAB[12] = {"N", "3", "6", "E", "12", "15", "S", "21", "24", "W", "30", "33"};
-    for (int i = 0; i < 12; i++) {
+  const uint32_t GRAY = 0x808080;
+  auto scope = [&](float ocx, float ocy, float compassMax, bool nav) {
+    const double sc = gMfdScale;
+    const float k = float(sc / 256);
+    // range rings (0x1dbb9): 3800 / 7600 wu from a large scale, 14820 / 29640 wu from a small one; the label is the nautical miles (0x1db37)
+    struct Ring { double wu; double minSc, maxSc; const char* lab; };
+    static const Ring RINGS[4] = {{0xed8, 0x3547a / 65536.0, 1e9, "10"}, {0x1db0, 0x1a8f5 / 65536.0, 1e9, "20"},
+                                  {0x39e4, 0, 0x3547a / 65536.0, "40"}, {0x73c8, 0, 0x1a8f5 / 65536.0, "80"}};
+    for (auto& r : RINGS) {
+      if (sc < r.minSc || sc > r.maxSc) continue;
+      float rp = float(r.wu) * k;
+      CIRC(ocx, ocy, rp, WHITE);
+      T(ocx, ocy - rp - 6, r.lab, WHITE);
+    }
+    // compass (0x20ae5): the radius is the largest of 0xe790 / 0x73c8 / 0x3b60 wu (half scale) that fits in compassMax, else 0x1db0
+    float Rc = 0;
+    for (double w : {0xe790, 0x73c8, 0x3b60, 0x1db0}) { Rc = float(w * k / 2); if (Rc <= compassMax) break; }
+    static const char* LAB[12] = {"N", "03", "06", "E", "12", "15", "S", "21", "24", "W", "30", "33"};
+    for (int i = 0; i < 12; i++) {                        // 12 marks every 30 deg, tick 6 px, rotated by the aircraft heading (0x20209)
       double a = (i * 30 - hdgDeg) * sim::PI / 180;
       float sx = float(std::sin(a)), sy = float(-std::cos(a));
-      L(ocx + sx * Rpx, ocy + sy * Rpx, ocx + sx * (Rpx - 6), ocy + sy * (Rpx - 6), ringC);
-      TC(ocx + sx * (Rpx - 12), ocy + sy * (Rpx - 12) - 2, LAB[i], ringC);
+      L(ocx + sx * (Rc - 6), ocy + sy * (Rc - 6), ocx + sx * Rc, ocy + sy * Rc, WHITE);
+      bool cardinal = i % 3 == 0;
+      if (cardinal || nav) TC(ocx + sx * (Rc - 10), ocy + sy * (Rc - 10) - 2, LAB[i], WHITE);   // N / E / S / W; the navigation page also the tens of degrees
     }
-    CIRC(ocx, ocy, Rpx, ringC);
-    H.pcircle(X(ocx), Y(ocy), Rpx / 2 * S, ringC, TH);
-    std::snprintf(b, sizeof b, "%d", int(nm)); T(ocx + Rpx * 0.71f + 2, ocy - Rpx * 0.71f - 6, b, ringC);
-    std::snprintf(b, sizeof b, "%d", int(nm / 2)); T(ocx + Rpx * 0.35f + 2, ocy - Rpx * 0.35f - 6, b, ringC);
-    // own aircraft (0x1cc60)
-    L(ocx, ocy - 4, ocx - 3, ocy + 3, WHITE); L(ocx, ocy - 4, ocx + 3, ocy + 3, WHITE); L(ocx - 3, ocy + 3, ocx + 3, ocy + 3, WHITE);
+    // own aircraft (0x1cc60, cyan polyline)
+    static const int8_t OWN[22][2] = {{-1, -5}, {-1, -3}, {-2, -2}, {-2, 0}, {-5, 3}, {-5, 4}, {-3, 5}, {-4, 6}, {-2, 6}, {-1, 5}, {0, 5},
+                                      {1, 6}, {3, 6}, {2, 5}, {4, 4}, {4, 3}, {1, 0}, {1, -2}, {0, -3}, {0, -5}, {-1, -5}, {0, 0}};
+    for (int i = 0; i + 2 < 22; i++) L(ocx + OWN[i][0], ocy + OWN[i][1], ocx + OWN[i + 1][0], ocy + OWN[i + 1][1], CYAN);
     return k;
   };
   auto toScope = [&](D3 p, float ocx, float ocy, float k, float& sx, float& sy) {
@@ -1018,9 +1037,53 @@ void drawMfd(Hud& H, int Wd, int Ht, int page, bool tex = false) {
     sx = ocx + float(sim::dot(d, rh)) * k;
     sy = ocy - float(sim::dot(d, fh)) * k;
   };
-  auto mark = [&](float x, float y, bool air, uint32_t c) {
-    if (air) { L(x - 2, y, x, y - 2, c); L(x, y - 2, x + 2, y, c); L(x + 2, y, x, y + 2, c); L(x, y + 2, x - 2, y, c); }
-    else BOX(x - 2, y - 2, x + 2, y + 2, c);
+  // the symbols of 0x1e50f: the colour follows the side (0x1e1e0: 4 red, 8 green, 2 cyan, 0x10 yellow), an enemy aircraft is a filled
+  // triangle turned by its heading (0x1dcaa), an allied one a filled disc (0x1dfc7), a member of the player's group its number (0x1da12);
+  // a line ahead as long as 6 px per wu/step of speed (0x1df50); the locked target gets a disc and a bar (0x1d9c8); a ground target a circle (0x1e33f)
+  auto sideColor = [&](const sim::Unit& u) { return u.side == 4 ? RED : u.side == 8 ? GREEN : u.side == 2 ? CYAN : u.side == 16 ? YELLOW : WHITE; };
+  auto airSymbol = [&](sim::Unit& u, float ocx, float ocy, float k) {
+    float x, y; toScope(u.pos, ocx, ocy, k, x, y);
+    uint32_t c = sideColor(u);
+    D3 fu = sim::dirOf(u.hdg, 0), ru = sim::cross(D3{0, 1, 0}, fu);
+    float Fx = float(sim::dot(fu, rh)), Fy = -float(sim::dot(fu, fh)), Ux = float(sim::dot(ru, rh)), Uy = -float(sim::dot(ru, fh));
+    if (&u == W.lockTgt) { H.pfillcircle(X(x), Y(y), 4 * S, c); L(x, y - 4, x, y + 4, WHITE); }
+    if (u.side == 4) H.pfilltri(X(x + 3 * Fx), Y(y + 3 * Fy), X(x + 3 * Ux - 3 * Fx), Y(y + 3 * Uy - 3 * Fy), X(x - 3 * Ux - 3 * Fx), Y(y - 3 * Uy - 3 * Fy), c);
+    else if (u.side == 8) H.pfillcircle(X(x), Y(y), 3 * S, c);
+    else if (u.side == 2) T(x - 1, y - 2, std::to_string(u.slot + 1), c);
+    float len = float(u.speed * 6);
+    L(x, y, x + len * Fx, y + len * Fy, c);
+  };
+  auto groundSymbol = [&](sim::Unit& u, float ocx, float ocy, float k) {
+    float x, y; toScope(u.pos, ocx, ocy, k, x, y);
+    uint32_t c = u.side == 4 ? RED : u.side == 8 ? GREEN : u.side == 16 || u.side == 32 ? CYAN : WHITE;
+    CIRC(x, y, 2, c);
+    if (&u == W.lockTgt) CIRC(x, y, 3, WHITE);
+  };
+  auto missiles = [&](float ocx, float ocy, float k) {      // 0x1e3ba: a dot (white with a target, gray without) and a line to the target
+    for (auto& m : W.missiles) {
+      if (m.dead || !m.owner || (m.owner->side != 2 && m.owner->side != 4 && m.owner->side != 8)) continue;
+      float x, y; toScope(m.pos, ocx, ocy, k, x, y);
+      H.pset(int(X(x)), int(Y(y)), m.target ? WHITE : GRAY);
+      if (m.target && !m.target->dead) { float x2, y2; toScope(m.target->pos, ocx, ocy, k, x2, y2); L(x, y, x2, y2, WHITE); }
+    }
+  };
+  auto symbols = [&](int pg, float ocx, float ocy, float k) {
+    for (auto& u : W.units) {
+      if (u.dead || u.isPlayer || &u == W.lockTgt) continue;
+      bool air = u.cls == sim::C_AIR && !u.onGround;
+      if (air) {
+        bool sideOk = pg == 2 ? (u.side == 2 || u.side == 4) : (u.side == 2 || u.side == 4 || u.side == 8);
+        if (sideOk && !(pg == 4 && !W.radarOn && u.side == 4)) airSymbol(u, ocx, ocy, k);
+      } else if (pg == 2 && u.cls == sim::C_GROUND && u.sub == 2 && u.side == 4) {   // 0x1dc6c: a radar's range (3800 wu)
+        float x, y; toScope(u.pos, ocx, ocy, k, x, y);
+        CIRC(x, y, 3800 * k, RED); CIRC(x, y, 2, RED);
+      }
+    }
+    if (pg != 3) missiles(ocx, ocy, k);
+    if (W.lockTgt && !W.lockTgt->dead) {                    // 0x1e579: the locked target is drawn last
+      sim::Unit& t = *W.lockTgt;
+      if (t.cls == sim::C_AIR && !t.onGround) airSymbol(t, ocx, ocy, k); else groundSymbol(t, ocx, ocy, k);
+    }
   };
   // target data (0x21373: air 0x20f2b red, ground 0x2117f cyan), line spacing 6
   auto targetInfo = [&](float x, float y) {
@@ -1077,61 +1140,53 @@ void drawMfd(Hud& H, int Wd, int Ht, int page, bool tex = false) {
     }
     case 1: break;                                        // artificial horizon: below (adi)
     case 2: {                                             // defensive display (0x1ecb5): threats
-      float k = scope(cx, cy, 80, WHITE);
-      for (auto& u : W.units) {
-        if (u.dead || u.side != 4 || u.cls == sim::C_RUNWAY) continue;
-        bool air = u.cls == sim::C_AIR && !u.onGround;
-        bool threat = air || u.cls == sim::C_GROUND;
-        if (!threat) continue;
-        float x, y; toScope(u.pos, cx, cy, k, x, y);
-        mark(x, y, air, (u.target == &P) ? YELLOW : RED);
-      }
-      for (auto& m : W.missiles)
-        if (!m.dead && m.target == &P) {
-          float x, y; toScope(m.pos, cx, cy, k, x, y);
-          if ((W.stepNo & 8) == 0) { L(x - 3, y - 3, x + 3, y + 3, YELLOW); L(x - 3, y + 3, x + 3, y - 3, YELLOW); }
-        }
+      float k = scope(cx, cy, 120, false);
+      symbols(2, cx, cy, k);
       BOX(cx - 82, cy + 72, cx - 58, cy + 86, WHITE); BOX(cx - 52, cy + 72, cx - 28, cy + 86, WHITE);
       TC(91, 194, "CHAFF", WHITE); TC(121, 194, "FLARE", WHITE);
       TC(91, 200, std::to_string(W.chaff), WHITE); TC(121, 200, std::to_string(W.flares), WHITE);
       break;
     }
-    case 3: {                                             // navigation display (0x1eee3): route, map
+    case 3: {                                             // navigation display (0x1eee3): route, aircraft; the centre is a quarter of the height above the bottom
       float ncy = R[3] - (R[3] - R[1]) / 4.0f;
-      float k = scope(cx, ncy, 130, WHITE);
-      if (P.route >= 0 && P.route < int(W.routes().size())) {
+      float k = scope(cx, ncy, 168, true);
+      if (P.route >= 0 && P.route < int(W.routes().size())) {   // 0x1e5cb: cyan legs, a shape per waypoint, its number beside it; the current one white
         auto& rt = W.routes()[P.route];
+        static const int8_t STAR[12][2] = {{-5, 0}, {-2, -1}, {-1, -2}, {0, -5}, {1, -2}, {2, -1}, {5, 0}, {2, 1}, {1, 2}, {0, 5}, {-1, 2}, {-2, 1}};
+        static const int8_t SQR[4][2] = {{-4, -4}, {4, -4}, {4, 4}, {-4, 4}};
+        static const int8_t TRI[3][2] = {{0, -5}, {5, 4}, {-5, 4}};
+        auto shape = [&](const int8_t (*pt)[2], int n, float x, float y, uint32_t c) {
+          for (int i = 0; i < n; i++) { int j = (i + 1) % n; L(x + pt[i][0], y + pt[i][1], x + pt[j][0], y + pt[j][1], c); }
+        };
+        float px = 0, py = 0;
         for (size_t i = 0; i < rt.size(); i++) {
           float x, y; toScope(rt[i].pos, cx, ncy, k, x, y);
-          if (i + 1 < rt.size()) { float x2, y2; toScope(rt[i + 1].pos, cx, ncy, k, x2, y2); L(x, y, x2, y2, CYAN); }
           uint32_t c = int(i) == W.playerWp ? WHITE : CYAN;
-          CIRC(x, y, 2, c);
-          T(x + 3, y - 3, std::to_string(i + 1), c);
+          if (i > 0) L(px, py, x, y, CYAN);
+          if (i == 0) shape(STAR, 12, x, y, c);
+          else if (i + 1 == rt.size()) CIRC(x, y, 4, c);
+          else {
+            int a = rt[i].action, pa = rt[i].param;
+            bool tri = a == 3 || a == 7 || a == 8 || (a == 9 && pa != 1 && pa != 2);
+            if (tri) shape(TRI, 3, x, y, c); else shape(SQR, 4, x, y, c);
+          }
+          T(x + 4, y + 5, std::to_string(i + 1), c);
+          px = x; py = y;
         }
       }
-      for (auto& u : W.units) {
-        if (u.dead || u.isPlayer || u.cls == sim::C_RUNWAY) continue;
-        float x, y; toScope(u.pos, cx, ncy, k, x, y);
-        mark(x, y, u.cls == sim::C_AIR && !u.onGround, u.side == 4 ? RED : GREEN);
-      }
+      symbols(3, cx, ncy, k);
       targetInfo(64, 178);
       break;
     }
-    case 4: {                                             // attack display (0x1ef50): radar, launch zone
-      float k = scope(cx, cy, 80, WHITE);
-      for (auto& u : W.units) {
-        if (u.dead || u.side != 4 || u.cls == sim::C_RUNWAY) continue;
-        bool air = u.cls == sim::C_AIR && !u.onGround;
-        if (air && !W.radarOn) continue;
-        float x, y; toScope(u.pos, cx, cy, k, x, y);
-        mark(x, y, air, air ? RED : CYAN);
-        if (&u == W.lockTgt) BOX(x - 5, y - 5, x + 5, y + 5, W.lockState == 2 ? RED : WHITE);
-      }
+    case 4: {                                             // attack display (0x1ef50): radar, launch zone; the centre is a quarter of the height above the bottom
+      float ncy = R[3] - (R[3] - R[1]) / 4.0f;
+      float k = scope(cx, ncy, 150, false);
+      symbols(4, cx, ncy, k);
       // launch zone (0x2065b): AIM-9X at most 0x8E8 wu, AIM-120 0x23A0 wu; the target's distance with an arrow
       int w = W.weapon == 1 || W.weapon == 2 ? W.weapon : 0;
       if (w) {
         double maxR = w == 1 ? 0x8E8 : 0x23A0;
-        float x0 = cx + 80, y0 = cy + 32, H = 50;
+        float x0 = cx + 80, y0 = ncy + 32, H = 50;
         L(x0, y0 - H, x0, y0, WHITE); L(x0 - 3, y0 - H, x0 + 3, y0 - H, WHITE); L(x0 - 3, y0, x0 + 3, y0, WHITE);
         std::snprintf(b, sizeof b, "%d", int(maxR / 380)); T(x0 + 4, y0 - H - 3, b, WHITE);
         if (W.lockTgt && !W.lockTgt->dead) {
@@ -1659,8 +1714,6 @@ void flightKey(int sc, bool ext, bool shift, bool ctrl, bool alt) {
     case 0x4C: selectView(11); break;
     case 0x4D: selectView(12); break;
     case 0x50: selectView(13); break;
-    case 0x1F: if (curMode() == VM_MFD) gMfdRange = std::max(0, gMfdRange - 1); break;   // S / X: map scale (0x1ebb9)
-    case 0x2D: if (curMode() == VM_MFD) gMfdRange = std::min(3, gMfdRange + 1); break;
     case 0x17: gInvert = !gInvert; W.say(gInvert ? "Inverted elevator control" : "Normal elevator control", 1.5f); break;   // I (own)
   }
 }
@@ -2923,7 +2976,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
       acc += dt;
       int n = 0;
       acc += dt * (gTimeScale - 1);                     // F9..F12: in the original the game time advances this much per tick (0x61128)
-      while (acc >= sim::STEP_S && n < 20 * gTimeScale) { snapshot(); W.step(readControls()); gFx.step(W); viewStep(); audioStep(); acc -= sim::STEP_S; n++; }
+      while (acc >= sim::STEP_S && n < 20 * gTimeScale) { snapshot(); W.step(readControls()); gFx.step(W); viewStep(); mfdZoomStep(); audioStep(); acc -= sim::STEP_S; n++; }
       if (n == 20 * gTimeScale) acc = 0;
     }
     gAlpha = (gAutotest || gPaused) ? 1.0 : std::clamp(acc / sim::STEP_S, 0.0, 1.0);

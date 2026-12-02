@@ -123,7 +123,7 @@ label. On a Hungarian keyboard: thrust 100 % = ö, 110 % = ü (the position of t
 | S / X | external view: zoom in / out (faster with Ctrl/Alt) |
 | F9 / F10 / F11 / F12 | time acceleration 1x / 2x / 4x / 6x |
 | numeric 7 / 9 / 4 / 5 / 6 / 2 | full-screen MFD page: HUD repeater (message log), artificial horizon, defensive, navigation, attack, weapons; pressing the same key again: back |
-| S / X (in MFD view) | map scale 10 / 20 / 40 / 80 nautical miles |
+| S / X (in MFD view) | map zoom in / out while held (step 0x1000 of the scale per tick, with Shift 0x4000; scale 1.25 .. 100) |
 | P | pause |
 | I | inverted elevator (our own addition) |
 | joystick (default) | X / Y axis: stick; 3rd axis (if present): thrust; 4th axis: rudder. Buttons: 1 fire, 2 weapon switch, 3 next air target, 4 countermeasures, 5 landing gear, 6 flaps, 7 brake, 8 radar, 9 cockpit / external view. The keyboard works in parallel |
@@ -441,8 +441,19 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   (0x1fb40 only draws displays 2..6); here, as an addition, it shows the message log in SMALL320
   letters, with line breaks, the most recent lines (the last message green, the earlier ones yellow).
 - MFD pages (0x1cba0): the frame and the rectangles (0x1cbc0, 0x1cac0, 0x1ca60), the elements and
-  captions of the pages at their original positions; the shape of the symbols, the map scale and the compass radius are estimated (the 0x1dbb9
-  drawing routine was only roughly reverse engineered).
+  captions of the pages at their original positions.
+- MFD map (0x1dbb9, 0x20ae5, 0x1e50f): the scale ([0x1c930], start 1.25) is continuous; 1 wu = scale / 256 pixels of the 320 x 240 layout. Range rings:
+  3800 wu ("10") from scale 3.33 up, 7600 wu ("20") from 1.66 up, 14820 wu ("40") up to 3.33, 29640 wu ("80") up to 1.66. Compass: 12 ticks of
+  6 px every 30 deg turned by the heading, N / E / S / W (the navigation page also 03 .. 33); its radius is the largest of 0xe790 / 0x73c8 / 0x3b60
+  wu (half the map scale) that fits the page's limit (defensive 120, navigation 168, attack 150 px), else 0x1db0. Navigation and attack pages have
+  the own aircraft a quarter of the height above the bottom. Own aircraft: the outline 0x1cc60 (cyan). Symbols: an enemy aircraft is a filled triangle
+  turned by its heading, an allied one a filled disc, a member of the player's group its number, plus a line ahead of 6 px per wu/step of speed;
+  colours by side (4 red, 8 green, 2 cyan, 0x10 yellow); the locked target has a disc and a bar (ground: circles); a missile is a dot (white
+  with a target + a line to it, gray without); radars show a 3800 wu ring on the defensive page. Pages: defensive = aircraft (sides 2, 4),
+  missiles, radars; navigation = aircraft (2, 4, 8) and the route (cyan legs; a star at the first waypoint, a circle at the last, triangles for
+  action 3 / 7 / 8 / 9, squares otherwise; the current one white; the number beside it); attack = aircraft and missiles.
+  Not done: the symbol of an unidentified contact (0x1e015, a square), the colours of palette index 0x52e71 / [0x55aea] are guessed (gray for a
+  target-less missile), the launch-zone gauge's exact place (0x2065b) and the radar-off blanking of the attack page.
 - Views: the external camera's orbit angles are tied to the aircraft's heading in a simplified way (the details of the original
   0x29c5b matrix chain are not clear); the padlock smoothing is estimated.
 - Wingman: in the missions the F-22 (`wing` = 1) in the player's group (7) is the wingman; because of the player's
