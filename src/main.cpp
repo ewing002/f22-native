@@ -873,13 +873,25 @@ void drawHud(int Wd, int Ht) {
       if (t.kind == 0) return std::string("FLIGHT GROUP ") + (t.subject >= 0 && t.subject < 24 ? AIRN[t.subject] : "?");
       if (t.kind == 2) return std::string(t.b == 1 || t.b == 2 ? COND[3 + t.b] : "") + "GROUND TARGET GROUP " + (t.subject >= 0 && t.subject < 35 ? GRN[t.subject] : "?");
       if (t.kind == 3) return "F22 GROUP STORM";
-      for (auto& u : W.units)                             // 0x305d4: model + group name (air / ground table) + number
-        if (u.id == t.subject) {
-          bool air = u.cls == sim::C_AIR;
-          int g = u.group;
-          std::string gn = air ? (g >= 0 && g < 24 ? AIRN[g] : "?") : (g >= 0 && g < 35 ? GRN[g] : "?");
-          return u.model + " " + gn + " " + std::to_string(u.slot + 1);   // APPROXIMATION: the source of the number (record +2) is not verified
+      // 0x305d4: the entry of the mission-unit table (0x2df8c) filled while the units are created (0x2fde6...): model name + " " +
+      //  - side 2 (the player's group, 0x2fa2b): the callsign table 0x27c24 (empty in a single-player game),
+      //  - an air unit (0x26a24): the group name (air table) + " " + the number slot + 1 in two columns (template "##", space padded),
+      //  - any other unit (0x2f900 / 0x26bb8 / 0x26c11): the group name (ground table) + " " + its ordinal among the ground units of
+      //    the group in the mission file's order (counter 0x256ee), also in two columns.
+      std::map<int, int> ord;
+      for (auto& u : W.units) {
+        bool ground = u.activeFlag == 0 || (u.side != 2 && u.cls != sim::C_AIR);
+        int num = 0;
+        if (u.activeFlag == 0 || u.side != 2) {
+          if (ground) num = ++ord[u.group]; else num = u.slot + 1;
         }
+        if (u.id != t.subject) continue;
+        if (u.activeFlag != 0 && u.side == 2) return u.model + " ";
+        int g = u.group;
+        std::string gn = !ground ? (g >= 0 && g < 24 ? AIRN[g] : "?") : (g >= 0 && g < 35 ? GRN[g] : "?");
+        char nb[8]; std::snprintf(nb, sizeof nb, "%2d", num);
+        return u.model + " " + gn + " " + nb;
+      }
       return "?";
     };
     float lh = TXH + 2, y = 12;

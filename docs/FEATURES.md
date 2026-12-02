@@ -300,8 +300,9 @@ The HUD instruments – as in the original – are only visible in the F2 views.
 - During flight at the top of the screen: title (MISSION GOALS / MISSION FAILED / MISSION COMPLETED), then PRIMARY /
   SECONDARY / BONUS GOALS and IMMEDIATE MISSION FAILURES; per row "FLIGHT GROUP <name>" / "GROUND TARGET GROUP
   <name>" / "F22 GROUP STORM" / unit name + condition (" MUST BE DESTROYED" …), when completed " - COMPLETED -",
-  for failures " IS DESTROYED", when occurred " - OCCURED -" (the original's texts). APPROXIMATION: for a unit
-  goal the model's name is shown (the original 0x305d4 appends a unique name), some of the colours are estimated.
+  for failures " IS DESTROYED", when occurred " - OCCURED -" (the original's texts). A unit goal shows the
+  original's name (0x305d4): the model + the group name + a number in two columns (air units: slot + 1; the others: the ordinal among the
+  group's ground units in the mission file's order; units of the player's group: the model only). Some of the colours are estimated.
 
 ### Score, rank and pilot statistics (0x105c0, 0xfeb9, 0xff1a, 0x15a34)
 - Mission score: air kill 250, ground kill 2 x 100 (the original adds it twice), missile hit 150,
@@ -348,7 +349,6 @@ The HUD instruments – as in the original – are only visible in the F2 views.
 - The direction of the sun / moon and the light direction (also for the shadow) in every time of day (1, 1, 1): 45°, 35.26° high
   (0x37db0, 0x3f6b0).
 - On ejection the aircraft becomes a crashing wreck (0x2bbc2), with 2–33 pieces of debris (0x317b4); the impact is not a crash.
-- The unit row of the mission goals: model + group name + serial number (0x305d4; the source of the serial number is estimated).
 
 ### Videos (KDV, from the CD's `NOVA/RESOURCE.RES` file)
 - Instead of the installed `RESOURCE.RES` (33 MB), the one on the CD (409 MB) contains the videos: 22 `.KDV` files, of which
