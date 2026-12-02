@@ -42,7 +42,7 @@ use the Edit tool or write the patch script to a file.
 
 ## Tests (all must return rc=0; run from a copy of the game folder)
 `--autotest` (flight self-test: log + screenshots), `--menutest`, `--flowtest`, `--viewtest`, `--geartest`, `--fxtest`, `--wingtest`, `--ilstest`, `--soundtest`,
-`--createtest`, `--ejecttest`, `--exetest` (in-memory F22.EXE decryption == F22_decrypted.bin), `--inputtest` (bindings), `--shadowtest`, `--aivmtest` (AI interpreter + ported routines), `--aiflight` (one aircraft driven only by the original scripts);
+`--createtest`, `--ejecttest`, `--exetest` (in-memory F22.EXE decryption == F22_decrypted.bin), `--inputtest` (bindings), `--shadowtest`, `--aisoak` (every mission 2 min, native AI and scripts: aisoak.txt), `--aivmtest` (AI interpreter + ported routines), `--aiflight` (one aircraft driven only by the original scripts);
 `--autotest --aivm` and `--wingtest --aivm` run the same with the original AI scripts. Logs: `autotest.txt`, `viewtest.txt`, `aivmtest.txt`, `aiflight.txt`.
 
 ## Reverse-engineering workflow
@@ -67,5 +67,4 @@ ground test = max of four corners (0x5271a) then interpolated height (0x52796); 
 ## Open items
 - Original VM-driven AI is experimental: it does not yet replace the native AI by default (the owner's comparison with the original game is missing).
 - Create-mission generator, MFD ring radii, flare/chaff sound call site, OCV030/031/040 voice triggers, sun size are approximations (see `docs/FEATURES.md`).
-- The wingman does not wait for the player in the original exactly like here (the original launch trigger was not found); see "Known approximations".
 - Multiplayer is out of scope.

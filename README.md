@@ -99,7 +99,7 @@ f22native.exe --nointro             skip the start-up videos
 ```
 Keys follow the original layout by **scan code** (physical key position); the full table, the views, the autopilot and the wingman commands
 are in `docs/FEATURES.md`. Self-tests: `--autotest`, `--menutest`, `--flowtest`, `--viewtest`, `--geartest`, `--fxtest`, `--wingtest`, `--ilstest`,
-`--soundtest`, `--aivmtest`, `--aiflight`, `--createtest`, `--ejecttest`, `--exetest`, `--inputtest`, `--shadowtest` (they write logs and screenshots next to the exe).
+`--soundtest`, `--aivmtest`, `--aiflight`, `--createtest`, `--ejecttest`, `--exetest`, `--inputtest`, `--shadowtest`, `--aisoak` (they write logs and screenshots next to the exe).
 
 ## Building
 Windows only. CMake 3.20+ and either Visual Studio 2022 (MSVC) or MinGW-w64 / clang; no other dependency (the Khronos OpenGL headers are in `third_party/`).

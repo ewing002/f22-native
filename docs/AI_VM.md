@@ -131,7 +131,10 @@ INCOMING flag, counter, `move`), then the position, angles, speed, state and tar
   takeoff (TKOFF: 1, 1, identifier), the last grounded aircraft of the group has also started (0x2691d: 0, 1, group), waypoint event (CLS 6: 1, 2, identifier and 0, 2, group).
   The native poller `runTriggers` remains for the other conditions (destruction, hit), the two use the same `fired` flag. Verification: `--autotest --aivm`
   (3 events, 1 fulfilled trigger).
-- Not yet hooked up: the CLS 4 / 5 class and the two combat actions (0x26d32, 0x26d9a), the INCOMING flags from the missiles (it reads the native `incomingIR / Radar` fields).
+- The CLS 4 / 5 class and the two combat actions (0x26d32 radar, 0x26d9a anti-aircraft gun) are hooked up (see "The instruction set is complete" above). The INCOMING flags (+0xfb) come from the
+  native missiles the way 0x392cf sets them: only for an airborne target, the seeker kinds ORed (1 IR, 2 radar).
+- Launching: the initial state of 0x36c60, the taxi pointer at the start of the taxi route (0x26c5d), LEADER waking the next of the chain (0x37295) and the player's
+  airborne step waking the next of the player's chain with the takeoff script 0x374f4 (0x2b6b8) - the same rules as the native path (see `FEATURES.md`).
 - Verification: `--autotest --aivm` and `--wingtest --aivm` run without errors (18 aircraft: parked / taxiing / route / formation; altitude 700–2300 wu above the ground, speed ≤ 960 knots),
   the tests without the switch (autotest, wingtest, menutest, flowtest, soundtest) are unchanged.
 

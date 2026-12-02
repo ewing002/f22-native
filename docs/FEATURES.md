@@ -376,16 +376,30 @@ The HUD instruments – as in the original – are only visible in the F2 views.
 ## Terrain and ground collision
 - The terrain height is a 512x512 grid (128 wu cells, value x 4 wu). Collision in the original's two steps: a pre-filter with the maximum of the
   cell's four corners (0x5271a), the contact with the height interpolated on the two triangles along the cell's (x, z)–(x+1, z+1) diagonal (0x52796) – the player's
-  touchdown (0x2b555), the missiles (0x39de5), the bullets (0x4101c) and the AI aircraft (0x269d6) all work this way. The drawn terrain mesh shows exactly this
+  touchdown (0x2b555), the missiles (0x39de5), the bullets (0x4101c) all work this way (the native AI aircraft use the same test - an own addition, see "Known approximations"). The drawn terrain mesh shows exactly this
   surface (the exact height at every grid point, with the same diagonal), so the ground seen and the collision agree.
 
+## Launching the aircraft of a group (original rules, 0x36c60 / 0x37295 / 0x2b6b8)
+- Initial state (0x36c60, the ORF loader): a dormant aircraft (+0x19) stays parked, an air start (+0x1b) flies its route, a group
+  leader (+0x15 = 0) starts taxiing at once from the start of its own taxi route (0x26c5d), a wingman stays parked.
+- The aircraft of a group form a chain in slot order (0x268e2: leader -> slot 1 -> slot 2 ...). A taxiing aircraft that reaches a taxi
+  point whose action is not 0 or 1 sends the next aircraft of its chain taxiing from the start of that one's taxi route (LEADER,
+  0x37295); action 1 is the takeoff point (heading from the point's parameter).
+- The player's wingman: every step while the player is in the air, the next aircraft of the player's chain, if it is still parked,
+  starts its takeoff run from where it stands (0x2b6b8 -> script 0x374f4: TKOFF, the climb, then FORM into the player's formation).
+  That is why the missions put the player's wingman on the runway. (Before v1.3 this was an approximation: the wingman waited for the
+  player's takeoff and then taxied from the nearest taxi point.)
+- A "group activated" trigger (0x23ab7) starts only the group's leader taxiing; its wingmen follow by the chain.
+- Missile warnings (0x392cf): only an airborne target gets them; the kinds of the seekers locked on are combined (IR and radar).
+
 ## Known approximations
+- Terrain collision of the AI aircraft: the original has none (the aircraft keep off the ground by the ground avoidance 0x2583e;
+  their +0x38 handler 0x269d6, earlier misread as a collision test, draws the model - also at ground height when lower than 200 wu).
+  The native AI is killed on terrain contact (own addition); under `--aivm` there is no collision, as in the original.
 
 - AI: by default the native transcription of the bytecode scripts (a hand-written state machine) runs. The original scripts can be experimentally enabled with the full instruction set,
   group handling, wingman commands and trigger events: `f22native --aivm` (description: `AI_VM.md`).
   In the native AI the control effectiveness is limited to at least 0.15 for the turn rate of manoeuvres.
-- The player's wingman waits for the player to take off and starts from the point of the taxi route nearest to it (the missions often
-  put the wingman already on the runway, while the route starts from the parking area); I did not find the original's way of starting.
 - Triggers: with the native AI every step we look at the state (dead / airborne / arrived / hit); under `--aivm`
   the original event dispatcher (0x23cc0) also works for the VM's events.
 - HUD: the cannon pipper without a target (0x31b2a: 47 steps ahead along the aircraft's [+0x83] vector; the meaning of the vector is unverified) is still computed in a simplified way from the angular velocity; with a target the original algorithm (see above).

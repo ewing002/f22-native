@@ -172,7 +172,7 @@ struct AiBridge::Impl {
     r.set(of::MIN_RANGE, int32_t(uint32_t(i32(0x39034 + 0x40 * uint32_t(wpn) + 0x10)) << 16));
     r.set8(of::TYPE, u.onGround ? 2 : 1);
     if (u.route >= 0 && u.route < int(routeOff.size())) { r.set(of::WP_BASE, int32_t(ROUTE_BASE + routeOff[u.route])); r.set(of::WP_PTR, int32_t(ROUTE_BASE + routeOff[u.route])); r.set8(0xab, uint8_t(std::min<size_t>(W->routes_[u.route].size(), 255))); }
-    if (u.taxi >= 0 && u.taxi < int(taxiOff.size())) r.set(of::TAXI, int32_t(TAXI_BASE + taxiOff[u.taxi] + 12 * uint32_t(W->nearestTaxiNode(u))));
+    if (u.taxi >= 0 && u.taxi < int(taxiOff.size())) r.set(of::TAXI, int32_t(TAXI_BASE + taxiOff[u.taxi]));   // 0x26c5d: the start of the taxi route
     // initial state: per the native restart() decision (from the original starting rules)
     r.set(of::SPEED, rawOf(u.speed));
     switch (u.st) {
@@ -353,19 +353,17 @@ void AiBridge::step(World& w) {
   }
   I.host.now = w.stepNo;
   for (size_t i = 0; i < n; i++) I.syncIn(i);
+  if (w.player && !w.player->onGround) {                     // 0x2b6b8: the player is in the air - the next of its chain, if parked, takes off
+    OUnit* f = I.ow.at(uint32_t(I.recs[size_t(w.player - w.units.data())].get(of::WING_NEXT)));
+    if (f && f->get8(of::STATE) == 0) f->set(of::SCRIPT, 0x374f4);
+  }
   for (size_t i = 0; i < n; i++) {
     Unit& u = w.units[i];
     if (!I.driven[i] || u.dead) continue;
     OUnit& r = I.recs[i];
-    if (r.get8(of::STATE) == 0 && u.cls == C_AIR && w.waitsForPlayer(u) && u.active && u.activeFlag && w.player->wasAirborne &&
-        u.taxi >= 0 && u.taxi < int(I.taxiOff.size()) && !r.get(of::PENDING) && !r.get(of::SCRIPT)) {   // the player's escort taxis out after the player's takeoff
-      r.set(of::TAXI, int32_t(TAXI_BASE + I.taxiOff[u.taxi] + 12 * uint32_t(w.nearestTaxiNode(u))));
-      r.set(of::PENDING, 0x374c8);
-      r.set8(of::STATE, 1);
-    }
     I.host.u = &r; I.host.self = I.ptr[i]; I.cur = i;
     std::memcpy(I.host.perf, &I.img[0x24618 + 0x50 * size_t(std::min(u.sub, 9))], 0x50);
-    r.set8(of::INCOMING, u.incomingIR ? 1 : (u.incomingRadar ? 2 : 0));
+    r.set8(of::INCOMING, uint8_t((u.incomingIR ? 1 : 0) | (u.incomingRadar ? 2 : 0)));   // 0x392cf ORs the seeker kinds
     u.incomingIR = u.incomingRadar = false;
     AiCtx cx;
     loadCtx(r, cx);
@@ -375,6 +373,8 @@ void AiBridge::step(World& w) {
     r.set(of::TIMER, r.get(of::TIMER) + 1);
     I.host.move();
     I.syncOut(i);
+    // No terrain collision here: the original AI aircraft have none (their +0x38 handler 0x269d6 only draws the model, and also
+    // at ground height when lower than 200 wu); they keep off the ground by the ground avoidance 0x2583e (state 7, script 0x37550).
   }
 }
 

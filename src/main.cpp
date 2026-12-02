@@ -2229,6 +2229,7 @@ bool runMenuTest(HDC dc) {
 
 std::wstring gInputPath;
 bool gInputTest = false;
+bool gAiSoak = false;
 
 // --inputtest: bindings (defaults, remap, save / load) without devices; result in inputtest.txt
 bool runInputTest() {
@@ -2291,6 +2292,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     else if (a == "--exe" && i + 1 < __argc) exePath = __argv[++i];
     else if (a == "--exetest") exeTest = true;
     else if (a == "--inputtest") gInputTest = true;
+    else if (a == "--aisoak") { gAiSoak = true; gAutotest = true; gDirect = true; gNoIntro = true; }
     else if (a == "--size" && i + 1 < __argc) {         // window size, e.g. --size 1920x1080 (the launcher passes it)
       int w = 0, h = 0;
       if (std::sscanf(__argv[++i], "%dx%d", &w, &h) == 2 && w >= 640 && h >= 400 && w <= 7680 && h <= 4320) { gW = w; gH = h; }
@@ -2728,6 +2730,60 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     testSpec.samNum = 3; testSpec.samSkill = 1; testSpec.aaaNum = 4; testSpec.ground = 1; testSpec.tod = 3;
     testSpec.aim9 = 3; testSpec.amraam = 5; testSpec.jdam = 2;
     gCreateSpec = &testSpec;
+  }
+  if (gAiSoak) {                                        // --aisoak: every mission for 2 minutes of game time, native AI and the original scripts
+    FILE* lg = std::fopen((exeDir() + "\\aisoak.txt").c_str(), "w");
+    if (!lg) return 1;
+    int bad = 0;
+    for (int pass = 0; pass < 2; pass++) {
+      gAiVm = pass == 1;
+      std::fprintf(lg, "==== %s\n", gAiVm ? "original scripts (--aivm)" : "native AI");
+      for (auto& n : gRes.names(".ORF")) {
+        std::string msn = upper(n.substr(0, n.rfind('.')));
+        if (!startMission(msn)) { std::fprintf(lg, "%-8s load failed\n", msn.c_str()); bad++; continue; }
+        int nanCnt = 0, sunk = 0, steps = 0, launched = -1;
+        sim::Unit* P = W.player;
+        int terr0 = W.terrainKills, shown = 0;
+        bool hasWing = false;
+        for (auto& u : W.units) if (P && u.leader == P) hasWing = true;
+        for (; steps < 4800 && !W.crashed; steps++) {
+          if (steps == 400 && P && P->onGround) {           // the player in the air (the wingman's takeoff rule, 0x2b6b8)
+            P->pos.y = W.groundWU(P->pos.x, P->pos.z) + 300; P->onGround = false; P->wasAirborne = true;
+            W.f = sim::dirOf(P->hdg, 0); W.up = {0, 1, 0}; W.v = W.f * 1.0; W.yawR = W.pitchR = W.rollR = 0;
+            W.throttleKey(100);
+          }
+          snapshot();
+          W.step(sim::Controls{});
+          gFx.step(W);
+          if (P && launched < 0 && steps > 400)
+            for (auto& u : W.units) if (u.leader == P && !u.dead && u.st != sim::S_PARKED) { launched = steps - 400; break; }
+          if (steps % 20) continue;
+          for (auto& u : W.units) {
+            if (u.dead || u.cls != sim::C_AIR || u.isPlayer) continue;
+            if (!std::isfinite(u.pos.x) || !std::isfinite(u.pos.y) || !std::isfinite(u.pos.z) || !std::isfinite(u.speed)) nanCnt++;
+            else if (!u.onGround && u.pos.y < W.groundInterpWU(u.pos.x, u.pos.z) - 2) {
+              sunk++;
+              if (shown++ < 4)
+                std::fprintf(lg, "    sunk: %s id %d group %d st %d  y %.0f ground(interp) %.0f ground(max4) %.0f  speed %.2f pitch %.1f  t %d s\n", u.model.c_str(), u.id, u.group, int(u.st),
+                             u.pos.y, W.groundInterpWU(u.pos.x, u.pos.z), W.groundWU(u.pos.x, u.pos.z), u.speed, u.pitch * 57.3, steps / 40);
+            }
+          }
+        }
+        int cnt[10] = {}, alive = 0, dead = 0;
+        for (auto& u : W.units) if (u.cls == sim::C_AIR && !u.isPlayer) { if (u.dead) dead++; else { alive++; cnt[std::clamp(int(u.st), 0, 9)]++; } }
+        std::fprintf(lg, "%-8s %4d s  air %2d (dead %2d) parked %2d taxi %d takeoff %d route %2d form %2d pursue %d track %d extend %d evade %d pullup %d  "
+                         "terrain kills %d  sunk %d  NaN %d  wingman %s  events %d/%d%s\n",
+                     msn.c_str(), steps / 40, alive + dead, dead, cnt[0], cnt[1], cnt[2], cnt[3], cnt[4], cnt[5], cnt[6], cnt[7], cnt[8], cnt[9],
+                     W.terrainKills - terr0, sunk, nanCnt,
+                     !hasWing ? "-" : launched < 0 ? "NOT LAUNCHED" : ("launched +" + std::to_string(launched) + " steps").c_str(),
+                     W.evSeen, W.evFired, W.crashed ? "  (player down)" : "");
+        std::fflush(lg);
+        if (nanCnt) bad++;
+      }
+    }
+    std::fprintf(lg, "%s\n", bad ? "FAILED" : "no NaN, every mission loaded");
+    std::fclose(lg);
+    return bad ? 1 : 0;
   }
   if (gDirect && !startMission(gMission)) return 1;
   if (!gDirect) menuMusic();

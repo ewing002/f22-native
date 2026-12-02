@@ -147,8 +147,7 @@ class World {
   void enableAiVm(const std::vector<uint8_t>* exeImage);
   bool aiVm() const { return bool(ai_); }
   void aiReseed(Unit& u);
-  int nearestTaxiNode(const Unit& u) const;   // the nearest point of the taxi route (an aircraft already on the runway should not taxi back to the start)
-  bool waitsForPlayer(const Unit& u) const { return u.leader && u.leader->isPlayer; }
+  Unit* chainNext(const Unit& u);   // the next aircraft of u's formation chain (+0x97, 0x268e2)
   void triggerEvent(int kind, int cond, int subject, int param = 0);
   int evSeen = 0, evFired = 0;      // statistics: the VM's events and the triggers they satisfied   // 0x23cc0: event dispatcher (from the VM)
   std::shared_ptr<AiBridge> ai_;

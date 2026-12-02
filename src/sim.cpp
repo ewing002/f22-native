@@ -271,15 +271,15 @@ void World::applyCreate(const CreateSpec& cs) {
 
 void World::enableAiVm(const std::vector<uint8_t>* img) { ai_ = std::make_shared<AiBridge>(img); }
 void World::aiReseed(Unit& u) { if (ai_) ai_->reseed(*this, u); }
-int World::nearestTaxiNode(const Unit& u) const {
-  if (u.taxi < 0 || u.taxi >= int(taxis_.size())) return 0;
-  const auto& t = taxis_[u.taxi];
-  int best = 0; double bd = 1e30;
-  for (int k = 0; k < int(t.size()); k++) {
-    D3 d = wdelta(D3{t[k].x, u.pos.y, t[k].z}, u.pos);
-    double r = std::hypot(d.x, d.z);
-    if (r < bd) { bd = r; best = k; }
-  }
+// The next aircraft in u's formation chain (+0x97): the leader -> its wingmen in slot order (0x268e2 builds the chain from
+// the 0x249d0 slot table; a dead aircraft is unchained, 0x26714).
+Unit* World::chainNext(const Unit& u) {
+  if (u.cls != C_AIR || u.group < 0) return nullptr;
+  const Unit* lead = u.leader ? u.leader : &u;
+  int after = u.leader ? u.slot : 0;
+  Unit* best = nullptr;
+  for (auto& w : units)
+    if (&w != &u && !w.dead && w.cls == C_AIR && w.leader == lead && w.slot > after && (!best || w.slot < best->slot)) best = &w;
   return best;
 }
 
@@ -354,9 +354,11 @@ void World::restart() {
       u.st = u.leader ? S_FORM : S_ROUTE;
       u.wasAirborne = true;
     } else {
-      // APPROXIMATION: the player's escort waits for the player to take off (I did not find the original's launch), and taxiing starts from the nearest point
+      // 0x36c60 (the ORF loader's initial state): the leader taxis at once, a wingman stays parked until the aircraft before it in
+      // the chain wakes it (taxi marker, 0x37295; the player's wingman: the player's takeoff, 0x2b6b8). The taxi pointer is the
+      // start of the aircraft's own taxi route (0x26c5d).
       u.st = (u.active && !u.leader && u.taxi < int(taxis_.size())) ? S_TAXI : S_PARKED;
-      u.node = nearestTaxiNode(u);
+      u.node = 0;
       u.speed = 0;
     }
   }
@@ -664,6 +666,11 @@ void World::stepPlayer(const Controls& c) {
   } else {
     if (P.onGround) { P.wasAirborne = true; say("Airborne! G: retract the gear", 3); }
     P.onGround = false;
+    // 0x2b6b8: every step in the air, the next aircraft of the player's chain, if it is still parked, starts its takeoff run from
+    // where it stands (script 0x374f4: TKOFF, then the climb and FORM). The missions put the player's wingman on the runway for this.
+    if (!ai_ || !ai_->drives(*player))
+      if (Unit* w = chainNext(P))
+        if (w->st == S_PARKED && w->onGround && !(ai_ && ai_->drives(*w))) { w->st = S_TAKEOFF; w->speed = 0; }
   }
 }
 
@@ -1090,7 +1097,10 @@ void World::stepMissiles() {
         else { m.hdg += clampd(ye, -tr, tr); m.pitch += clampd(pe, -tr, tr); }
       }
     }
-    if (m.target) (w.seeker == 1 ? m.target->incomingIR : m.target->incomingRadar) = true;
+    if (m.target && !m.target->onGround) {               // 0x392cf: only an airborne target ([+0x45] & 1) gets the warning (seeker 1 IR, 2 radar)
+      if (w.seeker & 1) m.target->incomingIR = true;
+      if (w.seeker & 2) m.target->incomingRadar = true;
+    }
     // countermeasures (0x395db): every 16 steps the farthest same-kind countermeasure around the target
     if (m.target && (m.life & 15) == 0 && w.seeker) {
       int kind = w.seeker == 1 ? 0 : 1;
@@ -1368,10 +1378,7 @@ void World::stepAI(Unit& u) {
   const WeaponDef& w = wdef[std::min(pf.weapon, 5)];
 
   switch (u.st) {
-    case S_PARKED:
-      if (waitsForPlayer(u) && u.active && u.activeFlag && player->wasAirborne && u.taxi >= 0 && u.taxi < int(taxis_.size())) {
-        u.st = S_TAXI; u.node = nearestTaxiNode(u);
-      }
+    case S_PARKED:                                        // woken by the chain (taxi marker 0x37295, the player's takeoff 0x2b6b8) or a trigger
       return;
     case S_TAXI: {                                        // taxiing: 12 m/s, 4 wu nodes
       if (u.taxi < 0 || u.taxi >= int(taxis_.size()) || u.node >= int(taxis_[u.taxi].size())) { u.st = S_TAKEOFF; break; }
@@ -1382,11 +1389,12 @@ void World::stepAI(Unit& u) {
       u.speed = 12 / WU_M / 40;
       if (len(D3{d.x, 0, d.z}) < 4) {
         if (n.action == 1) { u.hdg = (int64_t(n.param) << 16) * ANG; u.st = S_TAKEOFF; }
-        else if (n.action == 2)                           // the group's next aircraft may start
-          for (auto& o : units) if (o.cls == C_AIR && o.side == u.side && o.group == u.group && o.st == S_PARKED && o.activeFlag) {
-            o.st = S_TAXI; break;
-          }
-        u.node++;
+        else {
+          if (n.action != 0)                              // 0x37295: any other marker sends the next aircraft of the chain taxiing,
+            if (Unit* nx = chainNext(u))                  // from the start of its own taxi route (script 0x374c8, state 1)
+              if (nx->onGround && nx->taxi >= 0 && nx->taxi < int(taxis_.size())) { nx->st = S_TAXI; nx->node = 0; nx->speed = 0; }
+          u.node++;
+        }
       }
       break;
     }
@@ -1517,7 +1525,8 @@ void World::stepAI(Unit& u) {
   wrapPos(u.pos);
   gh = groundInterpWU(u.pos.x, u.pos.z);
   if (u.onGround) u.pos.y = gh;
-  else if (hitsGround(u.pos, 1)) {                         // 0x269d6: both the corner maximum and the interpolated ground
+  else if (hitsGround(u.pos, 1)) {                         // APPROXIMATION (own addition): the original AI aircraft have no terrain
+                                                           // collision (0x269d6 is their draw handler); the two-stage ground test of the player is used
     if (u.st == S_TAKEOFF) u.pos.y = gh + 1;
     else { kill(u, u.pos); terrainKills++; }             // hit the terrain
   }
@@ -1529,8 +1538,9 @@ void World::activateGroup(int group, int side) {
   for (auto& u : units)
     if (u.cls == C_AIR && u.group == group && (side == 0 || u.side == side) && !u.isPlayer && !u.dead) {
       u.dormant = 0; u.active = true;
+      // 0x23ab7: the group's leader starts taxiing (from the start of its taxi route); its wingmen follow by the chain (0x37295)
       if (u.st == S_PARKED && u.activeFlag) u.st = (!u.leader && u.taxi < int(taxis_.size())) ? S_TAXI : (u.onGround ? S_PARKED : S_ROUTE);
-      if (u.leader && !waitsForPlayer(u) && u.st == S_PARKED) { u.st = S_TAXI; u.node = nearestTaxiNode(u); }
+      if (u.st == S_TAXI) u.node = 0;
       if (ai_) ai_->onActivate(*this, u);
     }
 }
