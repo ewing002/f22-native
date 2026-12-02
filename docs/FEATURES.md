@@ -364,6 +364,10 @@ The HUD instruments – as in the original – are only visible in the F2 views.
 - Cannon pipper with a target (0x31bc0): the bullet travels 4 wu per step; the flight time is searched starting from t0 = distance / 4 and decreasing to
   12 steps, where the distance / 4 of the target's position t steps later is closest to t;
   the pipper is the intercept point computed with the target's motion (the original does not account for the shooter's own motion).
+- Cannon pipper without a target (0x31b2a): a gyro sight. The shell's point 190 wu ahead (0xbe0000 = 47 steps at 4 wu) is turned by the
+  aircraft's body rates [+0x83] yaw, [+0x87] pitch, [+0x8b] roll times -47, with the rotation the movement 0x40d2a applies to the
+  aircraft's axes every step (0x575e6 / 0x5785e..), so the pipper lags the turn by the shell's flight time: pulling up at 16°/s puts
+  it about 18.5° under the nose. The self-test log shows it (`pipper:` lines in autotest.txt).
 - Wingman "cover" (Ctrl+C, 0x30825 / 0x37147): the nearest unit targeting the leader (measured from the leader).
 
 ## From the original rules (a selection)
@@ -417,7 +421,6 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   In the native AI the control effectiveness is limited to at least 0.15 for the turn rate of manoeuvres.
 - Triggers: with the native AI every step we look at the state (dead / airborne / arrived / hit); under `--aivm`
   the original event dispatcher (0x23cc0) also works for the VM's events.
-- HUD: the cannon pipper without a target (0x31b2a: 47 steps ahead along the aircraft's [+0x83] vector; the meaning of the vector is unverified) is still computed in a simplified way from the angular velocity; with a target the original algorithm (see above).
 - Menu: the starting height of the weapon list is estimated.
 - Cockpit displays (0x1fb40): in the cockpit view (F1, F2) the artificial horizon, defensive, navigation, attack and
   weapons pages are rendered live onto the cockpit model's F22TOPLT / F22SCRS / F22SCRN / F22SCRLT / F22SCRBT texture

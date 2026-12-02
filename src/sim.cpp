@@ -26,7 +26,7 @@ void basis(double h, double p, double r, D3& f, D3& up, D3& right) {
   right = cross(up, f);
 }
 static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
-static D3 rot(D3 v, D3 k, double a) {
+D3 rot(D3 v, D3 k, double a) {   // v rotated about the unit axis k by a (Rodrigues)
   double c = std::cos(a), s = std::sin(a);
   return v * c + cross(k, v) * s + k * (dot(k, v) * (1 - c));
 }

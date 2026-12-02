@@ -105,6 +105,20 @@ V3 rpos(D3 p) {
   D3 d = sim::wdelta(p, cam);
   return gCamPos + V3{float(d.x * sim::WU_M), float(d.y * sim::WU_M), float(d.z * sim::WU_M)};
 }
+// Gun pipper without a target (0x31b2a): the shell's point after 0xbe0000 / 0x40000 = 47 steps (190 wu straight ahead) turned by
+// the aircraft's body rates [+0x83] yaw, [+0x87] pitch, [+0x8b] roll times -47 - the rotation 0x575e6 / 0x5785e.. that the movement
+// 0x40d2a applies to the aircraft's axes each step, run backwards for the flight time (a gyro sight). Result: the angles of the
+// point right (ay) and up (ap) of the nose, in the aircraft's axes.
+void gunPipperNoTarget(double& ay, double& ap) {
+  const double t = -47;
+  sim::D3 bf{0, 0, 1}, bu{0, 1, 0};
+  bf = sim::rot(bf, bu, t * W.yawR * sim::ANG);
+  sim::D3 br = sim::cross(bu, bf);
+  bf = sim::rot(bf, br, -t * W.pitchR * sim::ANG); bu = sim::rot(bu, br, -t * W.pitchR * sim::ANG);
+  bu = sim::rot(bu, bf, -t * W.rollR * sim::ANG);   // (turns the up axis only; kept for the order of the original rotation)
+  ay = std::atan2(bf.x, bf.z);
+  ap = std::atan2(bf.y, bf.z);
+}
 // The simulation steps at 40 Hz while the picture is refreshed more often: we interpolate
 // between the last two steps, otherwise the aircraft would judder relative to the smoothly moving camera.
 struct Snap { D3 pos; double h, p, r; };
@@ -761,9 +775,8 @@ void drawHud(int Wd, int Ht) {
     // aiming: gun pipper (0x31b1c) or missile circle + diamond (0x33038)
     float ccx = Wd / 2.0f, ccy = Ht / 2.0f;
     if (W.weapon == 0) {
-      double t = 47;
-      // the bullet path curves against the own angular rate (on average t/2 steps of rotation) – without a target (APPROXIMATION)
-      double ap = -(t / 2) * W.pitchR * sim::ANG, ay = -(t / 2) * W.yawR * sim::ANG;
+      double ay, ap;
+      gunPipperNoTarget(ay, ap);
       D3 lead;
       if (W.gunLead(lead)) {                              // with a target the original calculation (0x31bc0): the intercept point in the aircraft's axes
         sim::D3 rt = sim::cross(playerUp(), playerF());
@@ -1755,6 +1768,11 @@ struct AutoTest {
                  (P.pos.y - W.groundWU(P.pos.x, P.pos.z)) * 16, P.pitch * 57.3, P.roll * 57.3, W.thrAct >> 8, W.thrCmd,
                  W.gearPos, W.lift, W.kills, W.crashWhy.c_str());
     if (!W.msgs.empty()) std::fprintf(log, "    message: \"%s\"  OCV040 played x%d\n", W.msgs.back().text.c_str(), gSndCount[5]);
+    {                                                     // gun pipper without a target (0x31b2a): right / up of the nose, degrees
+      double ay, ap;
+      gunPipperNoTarget(ay, ap);
+      std::fprintf(log, "    pipper: rates yaw %.0f pitch %.0f roll %.0f -> right %+.2f up %+.2f deg\n", W.yawR, W.pitchR, W.rollR, ay * 57.2958, ap * 57.2958);
+    }
     for (auto& u : W.units)                               // the player's wingman (to check taxiing / take-off)
       if (!u.dead && u.cls == sim::C_AIR && u.leader == &P)
         std::fprintf(log, "    kisero: st=%d node=%d pos=(%.0f %.0f) y=%.0f hdg=%.0f speed=%.3f tav=%.0f\n", int(u.st), u.node, u.pos.x, u.pos.z, u.pos.y, u.hdg * 57.3, u.speed, sim::len(sim::wdelta(u.pos, P.pos)));

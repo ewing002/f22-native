@@ -30,6 +30,7 @@ struct D3 {
 };
 double dot(D3 a, D3 b);
 D3 cross(D3 a, D3 b);
+D3 rot(D3 v, D3 k, double a);   // v rotated about the unit axis k by angle a
 double len(D3 a);
 D3 norm(D3 a);
 double wrapd(double d);            // wrap-around difference [-32768, 32768)
