@@ -368,7 +368,10 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   aircraft's body rates [+0x83] yaw, [+0x87] pitch, [+0x8b] roll times -47, with the rotation the movement 0x40d2a applies to the
   aircraft's axes every step (0x575e6 / 0x5785e..), so the pipper lags the turn by the shell's flight time: pulling up at 16°/s puts
   it about 18.5° under the nose. The self-test log shows it (`pipper:` lines in autotest.txt).
-- Wingman "cover" (Ctrl+C, 0x30825 / 0x37147): the nearest unit targeting the leader (measured from the leader).
+- Wingman "cover" (Ctrl+C, script 0x379d0): the nearest unit whose target is the leader (0x30825 / 0x37147, measured from the leader with
+  the original distance 0x52aaa: max + 0.3125 * (the other two)), radio 4. With none: if the last command was attack (search flag +0xf8),
+  the nearest enemy within 3040 wu (TGT 0x36f26), radio 4; otherwise the script jumps to the attack command 0x379ac (nearest enemy
+  within 6080 wu with radio 1, none: formation without radio). Both AIs do the same; `--wingtest` / `--wingtest --native-ai` check it.
 
 ## From the original rules (a selection)
 
@@ -436,7 +439,7 @@ The HUD instruments – as in the original – are only visible in the F2 views.
 - Wingman: in the missions the F-22 (`wing` = 1) in the player's group (7) is the wingman; because of the player's
   own side code (2) it used to fly without a leader, now it comes in the player's formation. The commands follow the meaning of the
   original's scripts (0x3796c, 0x37998, 0x379ac, 0x379c4, 0x379d0) with the states of the native AI
-  (not with a bytecode interpreter); the target selection of "cover" (0x30825) is approximate.
+  (not with a bytecode interpreter).
 - Joystick (winmm): it uses the first detected device that is not an XInput controller, with an 8 % dead zone by default; the default button layout is our own (the original `JOYPORT.DRV` driver is DOS-based, its calibration menu is not there), and everything can be rebound (see above). I have not tried it with a real joystick. Test: `f22native.exe --joytest` (joytest.txt: detection and a 5 s sampling).
 - Game controller: XInput (loaded at run time from the system DLL), the first connected device; old DirectInput controllers (e.g. PlayStation) show up on the winmm joystick path if Windows handles them, and can be set up there. Not tried by hand.
 - Shadows: flat projections of the units onto the ground plane under them (no shadows on other objects). They are drawn after the terrain and the runways but before every other model, so a building or aircraft in front of a shadow covers it (issue #1: drawn after the models, the shadows' depth bias let them show through buildings, more so from far away).

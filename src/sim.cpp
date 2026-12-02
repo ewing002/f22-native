@@ -968,16 +968,25 @@ bool World::wingCommand(int cmd) {
         if (!lockTgt || lockTgt->dead || lockTgt == &u) return false;
         u.order = 4; u.target = lockTgt; u.st = S_PURSUE; u.timer = 1200; msg = 3;
         break;
-      case 5: {                                           // 0x30825 (called by 0x37147): the nearest unit targeting the leader (measured from the leader)
+      case 5: {
+        // Script 0x379d0: ACT 3 (0x3713a -> 0x30825) the nearest unit whose target (+0x8f) is the leader, measured from the leader with
+        // the original's distance 0x52aaa (max + (mid + min) * 0x5000 / 0x10000); TGT (0x36f26): with none and the search flag
+        // (+0xf8, set by the attack command) the nearest enemy within 3040 wu; JSET 1: still none -> the attack script 0x379ac
+        // (nearest enemy within 6080 wu, radio 1; none -> formation, no radio). Otherwise radio 4 and the attack loop 0x375a8.
         Unit* best = nullptr;
         double bd = 1e30;
         for (auto& t : units) {
           if (t.dead || &t == player || t.target != player) continue;
-          double r = len(wdelta(t.pos, player->pos));
+          D3 d = wdelta(t.pos, player->pos);
+          double x = std::fabs(d.x), y = std::fabs(d.y), z = std::fabs(d.z);
+          double mx = std::max({x, y, z}), r = mx + (x + y + z - mx) * (0x5000 / 65536.0);
           if (r < bd) { bd = r; best = &t; }
         }
-        if (best) { u.order = 5; u.target = best; u.st = S_PURSUE; u.timer = 1200; msg = 4; }
-        else { u.order = 0; u.st = S_FORM; }
+        if (!best && u.order == 3) acquire(u, 3040, false, best);
+        if (best) { u.order = 5; u.target = best; u.st = S_PURSUE; u.timer = 1200; msg = 4; break; }
+        Unit* t;
+        if (acquire(u, 6080, false, t)) { u.order = 3; u.target = t; u.st = S_PURSUE; u.timer = 1200; msg = 1; }
+        else { u.order = 0; u.target = nullptr; u.st = S_FORM; }
         break;
       }
     }
