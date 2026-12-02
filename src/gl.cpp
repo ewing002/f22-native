@@ -25,7 +25,7 @@ static GLuint compile(GLenum type, const char* src) {
   if (!ok) {
     char log[4096];
     glGetShaderInfoLog(s, sizeof log, nullptr, log);
-    MessageBoxA(nullptr, log, "Shader hiba", MB_ICONERROR);
+    MessageBoxA(nullptr, log, "Shader error", MB_ICONERROR);
     ExitProcess(1);
   }
   return s;

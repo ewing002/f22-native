@@ -57,10 +57,10 @@ The campaign progress and the pilot statistics are stored in `build\f22native.sa
   (TAKEOFF, SOARINTR, SOARLOOP), destruction of an enemy / friendly aircraft, crash (CRSHBURN, DIELOOP),
   mission completion (F-22WIN), landing; in combat the ACT3 / ACT5 pieces according to the threat.
 - Time of day (the upper 4 bits of byte 0 of the ORF: day, night, dawn, overcast, sunset): the original swaps the whole palette
-  using the PALttnn.PCX palettes (0x2309c). In region 4 this matches the tiles' palette by index,
-  so we fitted an affine colour mapping for each time of day (~2 colour values
-  deviation) and apply it to the final 3D colour in every region; the sky / fog colour was measured from the original
-  screenshots (PAL04nn). Clouds: SKY5.BMP on a single plane at 2000 wu altitude (0x72b0).
+  using the PALttnn.PCX palettes (0x2309c). The terrain tiles are now drawn with their index in PAL<region><time of day>.PCX
+  (the BIN trailer palette is the same only for region 4 by day, so the old region-4 fit was wrong for regions 1-3), and the terrain
+  gets no further colour matrix. Models and clouds still use the affine mapping fitted on region 4 (~2 colour values deviation) applied to
+  the final 3D colour; the sky / fog colour was measured from the original screenshots (PAL04nn). Clouds: SKY5.BMP on a single plane at 2000 wu altitude (0x72b0), 8 wu per texel (0xb960: the 12-bit world coordinate shifted left by 9, the texel is its top byte; the texture repeats every 2048 wu).
   Sun / moon: SUN01.PCX, MOON64.PCX. For trying out: `--tod 1..5` overrides the mission's time of day.
 - Transparent canopy: the models' 0x80 material flag (brightness modulating, 128 = unchanged) also applies to a material
   without a name – the F-22's canopy (colour 80) is a darkening glass through which the pilot and the instrument panel can be seen.
@@ -223,25 +223,32 @@ The HUD instruments – as in the original – are only visible in the F2 views.
 ### Create Mission (quick mission screen, CREATE MISSION button)
 - The original's two screens (`ENEMY.PCX`, `FRIENDLY.PCX`) are the background; the positions of the fields were measured from the image, the captions
   come from the EXE's tables (0x13062.., 0x14147..). **Enemy:** four flights (NONE / EF2000 / MIG-27 / MIG-29 / SU-27,
-  skill NOVICE..ACE, count 1–8), ground target (NONE / CHEMICAL PLANT / NUCLEAR POWER PLANT), SAM and
-  anti-aircraft gun (skill and count; clicking the field steps through the values). **Friendly:** two allied flights
-  (NONE / F-14 / F-15 / F-16, skill, 1–4 units), terrain (ISLAND, SNOW, DESERT, JUNGLE), time of day
-  (DAY, NIGHT, DAWN, STORM, SUNSET) and the weapon load (AIM-9X 0–5, AMRAAM 0–5, JDAM 0–3: clicking the
-  n-th box makes n the count). Buttons: EXIT, FRIENDLY / ENEMY, START MISSION (Esc: back).
-- I did not reverse engineer the code of the original mission builder (the processing of the QMC01..04.ORF templates); this
-  part is **our own implementation**. It uses the QMC0x template (a multiplayer map)'s base and the player, copies the enemy from the units of the
-  multiplayer samples (`pool_`) (the air unit on route 5 / 15 of the template, the
-  ally on route 7, starting in the air), the SAM, the anti-aircraft defence and the ground target (the "plant" is a group of four of the
-  template's GSP_11H / GSP_08 objects: there is no plant model). Every enemy unit and
-  ground target is a primary goal; the mission is successful when all are destroyed. Without a goal (NONE everywhere)
-  START does not start. The first allied flight is the player's wingman.
-- Verification: `--createtest [QMC01..QMC04]` (`viewtest.txt`: unit list, goals; `create_1.bmp`), and
+  skill NOVICE..ACE, count 1-8), ground target (NONE / CHEMICAL PLANT / NUCLEAR POWER PLANT), SAMS and ANTI AIRCRAFT GUNS: only a NO / YES box
+  each (0x1364c / 0x1369b). **Friendly:** two allied flights (NONE / F-14 / F-15 / F-16, skill, 1-4 units), terrain (ISLAND, SNOW, DESERT, JUNGLE),
+  time of day (DAY, NIGHT, DAWN, STORM, SUNSET) and the weapon load: a radio of boxes labelled 0, 2, 4, 6, 8 for the AIM-9X and the AMRAAM and 0, 2, 4
+  for the JDAM (the label is the number of missiles; the original stores the box index and doubles it, 0x149df). The defaults are the original's
+  zeros (no missiles until chosen). Buttons: EXIT, FRIENDLY / ENEMY, START MISSION (Esc: back); START has no check (0x1495e).
+- The generator is the original's (0x2fd3e, 0x2fc04, 0x2fc56, 0x2fcb5), it builds no units: the QMC01..04.ORF templates (one per terrain) hold
+  every possible unit as a record of the multiplayer kind (+0x20 = 2) whose +0x21 is the required player count; START rewrites the records
+  before the mission loads. An enemy flight's records (the group id from the scenario table) get the model (EF2000, MIG-27, MIG-29, SU-27 = model
+  indices 18, 36, 37, 51; performance class 4..7) and the skill, and +0x21 = 0 for the first n of them; the allied flights likewise (F-14 / F-15 /
+  F-16 = 19, 20, 21; class 1..3). The ground objects: +0x21 = 0 for the whole group of the plant, of the SAM and of the AAA objects when chosen
+  (so every SAM / AAA object of the template appears; there is no count or skill). The scenario table (0x2f81c) depends on the ground target: NONE /
+  CHEMICAL use the groups 4 (plant), 5 (SAM), 6 (AAA), the enemy flights 0..3 and the allied 11, 13; NUCLEAR is another scenario: 8 (plant),
+  9, 10, the enemy flights 4, 5, 6, 19, the allied 14, 16, and the player's route 9 (0x23813) instead of 0. The template's own base, the player and
+  the player's wingman (a skill 3 F-22) are always there.
+- Goals are the template's own triggers (the destruction of a flight or of the plant). At the mission start (0x23d14) a trigger whose subject group or unit
+  does not exist is switched off, so an empty flight is not a goal; the same rule applies to every mission (e.g. a secondary goal that refers
+  to multiplayer-only units is no longer counted).
+- Verification: `--createtest [QMC01..QMC04]` (`F22_CTEST_GROUND=0/1/2` selects the scenario; `viewtest.txt`: unit list, goals; `create_1.bmp`), and
   `--menutest` (`menu_create_e.bmp`, `menu_create_f.bmp`, mouse trial in `menutest.txt`).
 
 ### Sun (addition)
-- The edge of the sun's disc (SUN01.PCX) is faded radially, and the disc has a radius of 3° (day), 2.5° (dawn) and
-  3.5° (sunset), so that it has no hard, grey rim. This is not the original look; the position of the sun
-  is still an approximation (see under time of day).
+- The edge of the sun's disc (SUN01.PCX) is faded radially, so that it has no hard, grey rim. This is not the original look.
+- Size and distance are the original's (0x3813c, 0x37db0, SUN.PAK / MOON.PAK): the object stands 1024 wu east, up and north of the camera (1,1,1,
+  the same as the light direction), its scale is 6.0 and the model is a quad of 24.04 x 21.03 wu, so the disc is about 4.7 x 4.1 degrees (the moon
+  the same). The original object is not turned to the camera in the code I read (it would look squashed from this direction); here it is turned
+  to the camera. The glare and the ghost images are described under "Looking into the sun".
 
 ### Replaceable textures (`textures` folder next to the program)
 - An addition, not in the original. Dumping the original textures: `f22native.exe --dumptex` (or "Export textures" in the launcher): into the
@@ -269,8 +276,14 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   (ON / OFF); the setting goes into the profile (`opt` line, seventh number). When off, the vision does not darken.
 
 ### Looking into the sun (original code)
-- The sun's model (SUN.PAK) is loaded (0x23604), its handler writes to address 0x37a04, but I found no read of it.
-  No text, table or code section in the EXE points to an effect for looking into the sun (glare, lens flare, whiteout). Therefore the original game has no look-into-the-sun effect, and the native version has none either.
+- (Earlier I wrote that there is none; the sun object is used through the record at 0x379f0, which is why a search for 0x37a04 found nothing.)
+- Glare (0x37f27, 0x37f8d, 0x37dcf): every frame the glare is cleared (0x3811c), then set to 8 * (cos - 0.875), at most 1, where cos is the cosine
+  between the view axis and the sun direction (1,1,1); the whole palette (the instruments too) goes towards white by that fraction. The terrain does not
+  hide the sun for this: it only depends on the direction. Not at night (moon), not in a storm.
+- Ghost images (0x37fe7, 0x37f9c): when the cosine is above 0.694 (about 46 degrees), not in the cloud layer (the eye within 512 wu of 2000 wu altitude) and
+  not in the MFD views, six copies of the sun quad are drawn on the line from the point 512 wu ahead of the eye through the sun, at -256, 400, 700,
+  -400, -300 and 100 wu from that point, with scales 3, 5, 3, 2, 1, 1. Here they are additive, turned to the camera; the brightness (0.30 / 0.16, fading in with the alignment, drawn behind the cockpit) is a guess
+  for the object's +0x40 byte (2, 1, 2, 1, 2, 2), and the quad's "lighten" blend mode (PAK flag 0x80) is not modelled. Test: `--geartest` (sun_1 / sun_3.bmp).
 
 ### Target selection (0x30974..0x31022, commands 0x283e5 -> 0x27b86)
 - Tab / Shift+Tab (0x30edd / 0x30f4d): in the order of the unit list, the first unit after / before the current target
@@ -433,7 +446,7 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   In the native AI the control effectiveness is limited to at least 0.15 for the turn rate of manoeuvres.
 - Triggers: with the native AI every step we look at the state (dead / airborne / arrived / hit); under `--aivm`
   the original event dispatcher (0x23cc0) also works for the VM's events.
-- Menu: the starting height of the weapon list is estimated.
+- Menu: the starting height of the weapon list is 274 (0x14fe4); the lines below it keep their relative spacing.
 - Cockpit displays (0x1fb40): in the cockpit view (F1, F2) the artificial horizon, defensive, navigation, attack and
   weapons pages are rendered live onto the cockpit model's F22TOPLT / F22SCRS / F22SCRN / F22SCRLT / F22SCRBT texture
   (128x128, the page's rectangle onto the frame's inner rectangle), without text, as in the original (the text is only in the
@@ -452,13 +465,25 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   with a target + a line to it, gray without); radars show a 3800 wu ring on the defensive page. Pages: defensive = aircraft (sides 2, 4),
   missiles, radars; navigation = aircraft (2, 4, 8) and the route (cyan legs; a star at the first waypoint, a circle at the last, triangles for
   action 3 / 7 / 8 / 9, squares otherwise; the current one white; the number beside it); attack = aircraft and missiles.
-  Not done: the symbol of an unidentified contact (0x1e015, a square), the colours of palette index 0x52e71 / [0x55aea] are guessed (gray for a
-  target-less missile), the launch-zone gauge's exact place (0x2065b) and the radar-off blanking of the attack page.
+  Identification (+0x46): aircraft other than the player start unidentified, ground objects are known. The player's target is identified within
+  1140 wu (0x2b710); every 64 steps (0x2b778) every aircraft within 15200 wu that is in the square cone ahead (|x|, |y| <= z / 2) with a clear
+  line of sight is identified. An unidentified aircraft is a white filled square of half side 3 px turned by its heading (0x1e015), and its name
+  is shown as "????" (0x35943) in the HUD and on the MFD target data.
+  Attack page extras: the launch-zone gauge (0x2065b; only for the AIM-9X and AIM-120 and only while the shoot list is not empty) sits 80 px
+  right of and 32 px below the centre; its bracket / ruler polyline is 80 px (AIM-9X, range 0x8E8 wu) or 144 px (AIM-120, 0x23A0 wu) tall; each
+  shoot-list unit is an arrow at its distance (0x52aaa metric; measured from the player's missile when one is flying at it, then the arrow is
+  filled), numbered by its place in the list, the current target circled; marks beyond the range run off the page. The altitude ruler
+  (0x20e92) on the left: ticks every 625 wu labelled 1..7, the own altitude a short bar, shoot-list targets red chevrons with their number.
+  The attack page does not read the radar state (0xc5): enemy aircraft are drawn with the radar off too (the earlier blanking was a guess).
+  Colours confirmed from the code: [0x55aea] is the palette entry 0x17, which the program sets to (128, 128, 128) (0x1d870): the gray of a target-less missile; [0x52e71] (the colour of the player's side) is cyan, in the multiplayer mode ([0x14d0c] & 8, not in the game) red (0x54c85).
 - Views: the external camera (0x29c5b) follows the original chain: the vector (0, 0, -distance) is turned by -theta in yaw (theta = the camera
   yaw minus the object's heading), then by -pitch * cos(theta) in pitch and pitch * sin(theta) in roll; the object's own pitch and roll are not used.
   The camera looks at the object without roll. The padlock (0x29f81) turns the head to the target by 63/64 of the difference at once (no smoothing).
   The flyby (0x2a09f) and the virtual cockpit head (0x29e4c) were already the same as the original's rotation order.
-  Not done: the looking-down glance of the cockpit view (up arrow, [0x29aa0]) and the camera roll of the padlock (kept from the aircraft's).
+  Looking down (0x538de, 0x29fe1): in the virtual view (F1; its flags 0x336 include 0x20) the up arrow raises a counter 0..9 one per step; the head
+  pitch is -0x1C0000 * counter / 8 (22 degrees at 9) with no sideways turn; releasing the key lowers the counter and the view returns. Not during the
+  64 steps after switching to the padlock view.
+  The padlock changes only the yaw and pitch angles; the roll stays that of the aircraft + head rotation (0x29f4b), so the horizon keeps the aircraft's bank.
 - Wingman: in the missions the F-22 (`wing` = 1) in the player's group (7) is the wingman; because of the player's
   own side code (2) it used to fly without a leader, now it comes in the player's formation. The commands follow the meaning of the
   original's scripts (0x3796c, 0x37998, 0x379ac, 0x379c4, 0x379d0) with the states of the native AI
@@ -466,7 +491,5 @@ The HUD instruments – as in the original – are only visible in the F2 views.
 - Joystick (winmm): it uses the first detected device that is not an XInput controller, with an 8 % dead zone by default; the default button layout is our own (the original `JOYPORT.DRV` driver is DOS-based, its calibration menu is not there), and everything can be rebound (see above). I have not tried it with a real joystick. Test: `f22native.exe --joytest` (joytest.txt: detection and a 5 s sampling).
 - Game controller: XInput (loaded at run time from the system DLL), the first connected device; old DirectInput controllers (e.g. PlayStation) show up on the winmm joystick path if Windows handles them, and can be set up there. Not tried by hand.
 - Shadows: flat projections of the units onto the ground plane under them (no shadows on other objects). They are drawn after the terrain and the runways but before every other model, so a building or aircraft in front of a shadow covers it (issue #1: drawn after the models, the shadows' depth bias let them show through buildings, more so from far away).
-- Time of day: the size of the sun / moon disc is estimated (the original SUN.PAK quad is scaled by the drawing routine); the size of the cloud texture
-  (16 wu / texel) is estimated; the own PAL palettes of regions 1–3 do not match the tiles by index,
-  so there too we use the mapping fitted from region 4.
+- Time of day: the models and clouds still use the mapping fitted from region 4 in every region (the terrain uses its own PAL palette).
 - Self-test with sound: `build\f22native.exe --soundtest` (soundtest.wav + soundtest.txt).

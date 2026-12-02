@@ -289,10 +289,10 @@ void Menu::createStep(int f, int dir) {
   else if (f < 8) cyc(s.enemy[f - 4].skill, 4);
   else if (f < 12) num(s.enemy[f - 8].num, 1, 8);
   else if (f == 12) cyc(s.ground, 3);
-  else if (f == 13) cyc(s.samSkill, 4);
-  else if (f == 14) num(s.samNum, 0, 8);
-  else if (f == 15) cyc(s.aaaSkill, 4);
-  else if (f == 16) num(s.aaaNum, 0, 8);
+  else if (f == 13) s.sam = false;                      // the SAMS / ANTI AIRCRAFT GUNS rows are NO / YES boxes (0x1364c / 0x1369b)
+  else if (f == 14) s.sam = true;
+  else if (f == 15) s.aaa = false;
+  else if (f == 16) s.aaa = true;
   else if (f < 22) cyc(s.friendly[f - 20].type, 4);
   else if (f < 24) cyc(s.friendly[f - 22].skill, 4);
   else if (f < 26) num(s.friendly[f - 24].num, 1, 4);
@@ -307,11 +307,10 @@ void Menu::activate(int id) {
     createStep(f, up ? 1 : -1);                                    // the SAM / AAA fields (13..16) are single fields: they step forward on click
     return;
   }
-  if (id >= A_CR_WEAPON && id < A_CR_WEAPON + 15) {                // weapon load: clicking the n-th box sets the count to n (clicking the current one: one fewer)
+  if (id >= A_CR_WEAPON && id < A_CR_WEAPON + 15) {                // weapon load: a radio of the boxes labelled 0, 2, 4, 6, 8 (JDAM: 0, 2, 4)
     int r = (id - A_CR_WEAPON) / 5, c = (id - A_CR_WEAPON) % 5;
     int& v = r == 0 ? spec.aim9 : r == 1 ? spec.amraam : spec.jdam;
-    int n = r == 2 ? c - 1 : c + 1;                                // JDAM: only the 3 right-hand boxes (1..3)
-    v = v == n ? n - 1 : n;
+    v = r == 2 ? c - 2 : c;                                        // JDAM: only the 3 right-hand boxes
     return;
   }
   if (id >= A_ROW_C && id < A_ROW_C + 100) {               // resumable campaign
@@ -342,7 +341,7 @@ void Menu::activate(int id) {
     case A_CR_FRIENDLY: go(CREATE_F); break;
     case A_CR_ENEMY: go(CREATE_E); break;
     case A_CR_START:
-      if (spec.valid()) { extraUnits = false; spec.region = std::clamp(spec.region, 0, 3); mission = "QMC0" + std::to_string(spec.region + 1); created = true; cur_ = nullptr; curCamp_ = -1; pending_ = START; }
+      extraUnits = false; spec.region = std::clamp(spec.region, 0, 3); mission = "QMC0" + std::to_string(spec.region + 1); created = true; cur_ = nullptr; curCamp_ = -1; pending_ = START;   // 0x1495e: no check
       break;
     case A_Q_BACK: case A_N_BACK: case A_C_BACK: case A_O_BACK: saveProfile(); go(MAIN); break;
     case A_O_MORE: go(OPTIONS2); break;
@@ -481,8 +480,8 @@ void Menu::draw(Screen& s) {
         int pages = std::max(1, (int(briefLines_.size()) + 17) / 18);
         std::snprintf(b, sizeof b, "~2PAGE %d OF %d", briefPage_ + 1, pages);
         s.textC(fat_, 160, 365, b);
-        // weapons (0x14fee): centered around x=486
-        int y = 232;
+        // weapons (0x14fee): centered around x=486; the list starts at y=274 (0x14fe4 sets [0x52a20] = 0x112), 10 px per line
+        int y = 274;
         s.textC(fat_, 486, y, cstr(*exe_, 0x14d50)); y += 10;
         const uint32_t WS[3] = {0x14d6b, 0x14d8b, 0x14da9};
         for (int k = 0; k < 3; k++)
@@ -572,9 +571,15 @@ void Menu::draw(Screen& s) {
           fld(537, 551, y, on ? std::to_string(spec.enemy[k].num) : "", on);
         }
         fld(347, 551, 287, GR[spec.ground]);
-        fld(389, 464, 320, spec.samNum ? (spec.samSkill == 1 ? "INTERMED." : SK[spec.samSkill]) : ""); fld(504, 579, 320, std::to_string(spec.samNum));
-        fld(389, 464, 354, spec.aaaNum ? (spec.aaaSkill == 1 ? "INTERMED." : SK[spec.aaaSkill]) : ""); fld(504, 579, 354, std::to_string(spec.aaaNum));
-        if (!spec.valid()) s.textC(fat_, 320, 396, "~4NOTHING TO DESTROY - SET AN ENEMY");
+        auto yn = [&](int y, bool yes) {                           // the NO / YES boxes (0x12fda / 0x12fd4): the chosen one is lit
+          for (int b2 = 0; b2 < 2; b2++) {
+            int x0 = b2 ? 504 : 389, x1 = b2 ? 579 : 464;
+            bool sel = (b2 == 1) == yes;
+            if (sel) s.fill(x0, y, x1 - x0 + 1, 17, rgb(0, 70, 0));
+            s.textC(fat_, (x0 + x1) / 2, y + 4, std::string(sel ? "~3" : "~2") + (b2 ? "YES" : "NO"));
+          }
+        };
+        yn(320, spec.sam); yn(354, spec.aaa);
       } else {
         for (int k = 0; k < 2; k++) {
           int y = 152 + 34 * k;
@@ -585,13 +590,13 @@ void Menu::draw(Screen& s) {
         }
         fld(479, 571, 219, RG[spec.region]);
         fld(479, 571, 253, TD[spec.tod - 1]);
-        const int cnt[3] = {spec.aim9, spec.amraam, spec.jdam};
+        const int sel[3] = {spec.aim9, spec.amraam, spec.jdam};
         for (int r = 0; r < 3; r++)
-          for (int c = r == 2 ? 2 : 0; c < 5; c++) {
-            int n = r == 2 ? c - 1 : c + 1;
-            if (cnt[r] >= n) s.fill(397 + 46 * c + 2, 320 + 33 * r + (r == 2 ? 1 : 0) + 2, 11, 12, rgb(40, 190, 40));
+          for (int c = r == 2 ? 2 : 0; c < 5; c++) {                // the boxes are labelled 0, 2, 4, 6, 8 (0x14064..); the chosen one is lit
+            int n = r == 2 ? c - 2 : c, x = 397 + 46 * c, y = 320 + 33 * r + (r == 2 ? 1 : 0);
+            if (sel[r] == n) s.fill(x, y, 15, 17, rgb(0, 70, 0));
+            s.textC(fat_, x + 7, y + 4, std::string(sel[r] == n ? "~3" : "~2") + std::to_string(2 * n));
           }
-        if (!spec.valid()) s.textC(fat_, 320, 412, "~4SET AN ENEMY FIRST (ENEMY SCREEN)");
       }
       break;
     }

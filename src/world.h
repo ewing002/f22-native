@@ -33,12 +33,13 @@ struct Terrain {
   std::vector<std::vector<uint8_t>> customTile;   // replaced tiles (terrain_T<terrain>_<kkk>.png), empty = original
   std::vector<int> customW;
   void uploadTiles();                // (re)upload the tile array: according to gHdTex / replaced tiles
-  static bool buildTiles(const Res& res, int th, std::vector<uint8_t>& rgba);
+  static bool buildTiles(const Res& res, int th, std::vector<uint8_t>& rgba, int tod = 1);   // tod: the palette PAL<region><tod>.PCX
+  bool palTod = false;               // the tiles already carry the time of day (their own palette): no colour matrix on the terrain
   GLuint tiles = 0, map = 0, depth = 0, shadow = 0, vao = 0;
   int indexCount = 0;
   float shadowNorm = 124;
   std::vector<uint8_t> depthCPU;     // 512x512
-  bool load(const Res& res, int theater, const std::string& mapName, std::string& err);
+  bool load(const Res& res, int theater, const std::string& mapName, std::string& err, int tod = 1);
   float heightAt(float x, float z) const;   // meters
 };
 
@@ -102,6 +103,12 @@ class Renderer {
   void setTimeOfDay(int tod);
   bool initSky(const Res& res);
   void drawSky(const M4& vp, V3 eye, V3 camRight, V3 camUp, float fog);
+  // looking into the sun (0x37fe7): the glare (0x37f27) whitens the whole picture (0x37dcf), the ghost images (0x37f9c) lie on the line from the screen
+  // centre through the sun
+  bool sunShown() const { return tod_ != 2 && tod_ != 4 && sunTex[0]; }
+  float sunGlare(V3 fwd) const;                                   // 0..1
+  void drawGhosts(const M4& vp, V3 right, V3 up, V3 fwd);
+  void whiteout(float g);
   float todM[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, todC[3] = {};
   bool skyHigh = true;               // the cloud layer (sky detail level)
   float shL[3] = {0.41f, 0.82f, -0.41f}, shA = 0.5f;   // shadow-casting direction (toward the sun) and strength, per time of day

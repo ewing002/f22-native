@@ -160,7 +160,7 @@ bool loadAll(std::string& err) {
   W.extraUnits = !gCreateSpec && !gDirect && gMenu.extraUnits;   // [0x22c4d]: cleared after loading (0x53ddc)
   gMenu.extraUnits = false;
   if (!W.init(gRes, gExe, gMission, err, gCreateSpec)) return false;
-  if (!gTerrain.load(gRes, W.theater, gMission, err)) return false;
+  if (!gTerrain.load(gRes, W.theater, gMission, err, gTodOverride ? gTodOverride : W.tod)) return false;
   W.setTerrain(&gTerrain.depthCPU);
   gR.setTimeOfDay(gTodOverride ? gTodOverride : W.tod);
   if (gAiVm) W.enableAiVm(&gExe.d);
@@ -280,6 +280,7 @@ double gViewMsgUntil = 0, gClock = 0;           // the name is shown for 1200 ti
 // camera angles in original angle units: 0x29a04 (sideways), 0x29a08 (up), their speeds 0x29a10 / 0x29a14;
 // distance 0x29a30 (wu)
 double gOrbYaw = 0, gOrbPitch = 0, gOrbYawV = 0, gOrbPitchV = 0, gOrbDist = 10;
+int gLookDown = 0, gPadSettle = 0;               // [0x29aa0] looking-down counter (0..9), [0x29a9c] padlock settling steps
 bool gFlybySet = false;
 D3 gFlybyPos;
 bool gGoals = false;                            // M: mission goals ([0x531cb])
@@ -322,7 +323,8 @@ void selectView(int slot, bool announce = true) {
   ViewMode m = curMode();
   if (m == VM_VIRTUAL || m == VM_PADLOCK) gOrbYaw = gOrbPitch = 0;      // 0x54c40
   else { gOrbYaw = -0x280000; gOrbPitch = 0x140000; }
-  gOrbYawV = gOrbPitchV = 0;
+  gOrbYawV = gOrbPitchV = 0; gLookDown = 0;
+  if (m == VM_PADLOCK) gPadSettle = 0x40;               // 0x2a083
   gFlybySet = false; gCamInit = false;
   gCockpit = cockpitMode(m);
   if (announce) { gViewMsg = gSlots[slot].name[gSlots[slot].sub]; gViewMsgUntil = gClock + 10; }
@@ -339,6 +341,15 @@ void viewStep() {
     if (keyDown(VK_UP)) gOrbPitchV += 0xC00;
     if (keyDown(VK_DOWN)) gOrbPitchV -= 0xC00;
   }
+  // looking down (0x538de..0x5391e, 0x29fe1): in the virtual view (flags 0x336 include 0x20) the up arrow raises a counter [0x29aa0] one
+  // per step up to 9 (and lowers it when the key is released); while it is not zero the head pitch is -0x1C0000 * counter / 8 (22 degrees at 9)
+  // and the sideways turn is zero; at zero the pitch goes back to 0. Not during the padlock settling time ([0x29a9c], 0x40 steps from F5).
+  if (gPadSettle > 0) gPadSettle--;
+  if (m == VM_VIRTUAL) {
+    if (keyDown(VK_UP) && gPadSettle == 0) { if (gLookDown <= 8) gLookDown++; }
+    else if (gLookDown > 0 && --gLookDown == 0) gOrbPitch = gOrbPitchV = 0;
+    if (gLookDown > 0) { gOrbPitch = std::floor(-double(0x1C0000) * gLookDown / 8); gOrbYaw = 0; gOrbYawV = gOrbPitchV = 0; }
+  } else gLookDown = 0;
   gOrbYaw += gOrbYawV; gOrbYawV -= std::trunc(gOrbYawV / 16);
   gOrbPitch += gOrbPitchV; gOrbPitchV -= std::trunc(gOrbPitchV / 16);
   gOrbPitch = std::clamp(gOrbPitch, -double(0x640000), double(0x640000));
@@ -383,9 +394,19 @@ void updateCamera(float dt) {
       V3 want = norm(rpos(interp(size_t(W.lockTgt - W.units.data())).pos) - gCamPos);
       // 0x29f81: the view direction moves towards the target by [0x29a9c] / 64 of the difference every frame; the view handler (0x2a083)
       // sets it to 0x40 and the input step (0x538d8) takes one off, so the head is on the target within 1/64 (no smoothing)
+      // the padlock moves only the yaw ([0x52940]) and pitch ([0x52944]) angles; the roll ([0x52948]) stays the one of the composed
+      // aircraft + head rotation (0x29f4b), so the horizon of the view keeps the aircraft's bank
+      auto horizon = [](V3 f, V3& r0, V3& u0) {
+        V3 u = V3{0, 1, 0} - f * f.y;
+        u0 = len(u) > 1e-4f ? norm(u) : V3{0, 0, 1};
+        r0 = cross(u0, f);
+      };
+      V3 r0, u0;
+      horizon(cf, r0, u0);
+      float roll = std::atan2(dot(cu, r0), dot(cu, u0));
       gCamF = norm(cf + (want - cf) * (63.0f / 64));
-      V3 u = up - gCamF * dot(up, gCamF);
-      gCamUp = len(u) > 1e-4f ? norm(u) : cu;
+      horizon(gCamF, r0, u0);
+      gCamUp = norm(u0 * std::cos(roll) + r0 * std::sin(roll));
     } else { gCamF = cf; gCamUp = cu; }
     gCamInit = true;
     return;
@@ -529,6 +550,11 @@ void render(int Wd, int Ht) {
   for (auto& it : items) gR.drawModel(it, gCamPos, 1, now);
   glDisable(GL_BLEND); glDepthMask(GL_TRUE);
 
+  {                                                       // looking into the sun (0x37fe7): ghost images, not inside the cloud layer; behind the cockpit
+    V3 rt = cross(gCamUp, gCamF);
+    float agl = gCamPos.y / sim::WU_M;
+    if (std::fabs(agl - 2000) > 512) gR.drawGhosts(gVP, rt, gCamUp, gCamF);
+  }
   if (!W.crashed && gCockpit && curMode() != VM_FULL && mCockpit) {   // cockpit: separate depth buffer, near clip plane
     glClear(GL_DEPTH_BUFFER_BIT);
     M4 cvp = mul(perspective(FOVY, aspect, 0.1f, 160.0f), mul(viewRot(fx(gCamF), fx(gCamUp)), flipX()));
@@ -850,7 +876,7 @@ void drawHud(int Wd, int Ht) {
       sim::Unit& t = *W.lockTgt;
       bool air = t.cls == sim::C_AIR && !t.onGround;
       TR(274, 172, exeStr(uint32_t(gExe.i32(0x320aa + (air ? 2 : 5) * 4))), HUDC);
-      TR(274, 180, upper(t.model), HUDC);
+      TR(274, 180, t.ident ? upper(t.model) : "????", HUDC);          // 0x35943: an unidentified target has no name
       D3 d = sim::wdelta(t.pos, P.pos);
       double r = sim::len(d), rn = sim::len(sim::wdelta(t.pos + t.fwd() * t.speed, P.pos + W.v));
       std::snprintf(b, sizeof b, "VC: %5d", int((r - rn) * 378.95)); TR(274, 188, b, HUDC);
@@ -1052,11 +1078,17 @@ void drawMfd(Hud& H, int Wd, int Ht, int page, bool tex = false) {
   auto sideColor = [&](const sim::Unit& u) { return u.side == 4 ? RED : u.side == 8 ? GREEN : u.side == 2 ? CYAN : u.side == 16 ? YELLOW : WHITE; };
   auto airSymbol = [&](sim::Unit& u, float ocx, float ocy, float k) {
     float x, y; toScope(u.pos, ocx, ocy, k, x, y);
-    uint32_t c = sideColor(u);
+    uint32_t c = u.ident ? sideColor(u) : WHITE;                    // 0x1e236: an unidentified aircraft is white
     D3 fu = sim::dirOf(u.hdg, 0), ru = sim::cross(D3{0, 1, 0}, fu);
     float Fx = float(sim::dot(fu, rh)), Fy = -float(sim::dot(fu, fh)), Ux = float(sim::dot(ru, rh)), Uy = -float(sim::dot(ru, fh));
     if (&u == W.lockTgt) { H.pfillcircle(X(x), Y(y), 4 * S, c); L(x, y - 4, x, y + 4, WHITE); }
-    if (u.side == 4) H.pfilltri(X(x + 3 * Fx), Y(y + 3 * Fy), X(x + 3 * Ux - 3 * Fx), Y(y + 3 * Uy - 3 * Fy), X(x - 3 * Ux - 3 * Fx), Y(y - 3 * Uy - 3 * Fy), c);
+    if (!u.ident) {                                                 // 0x1e015: a filled square of half side 3 px, turned by the heading
+      auto Q = [&](float a, float b) { return std::pair<float, float>{X(x + 3 * (a * Fx + b * Ux)), Y(y + 3 * (a * Fy + b * Uy))}; };
+      auto p0 = Q(-1, -1), p1 = Q(-1, 1), p2 = Q(1, 1), p3 = Q(1, -1);
+      H.pfilltri(p0.first, p0.second, p1.first, p1.second, p2.first, p2.second, c);
+      H.pfilltri(p0.first, p0.second, p2.first, p2.second, p3.first, p3.second, c);
+    }
+    else if (u.side == 4) H.pfilltri(X(x + 3 * Fx), Y(y + 3 * Fy), X(x + 3 * Ux - 3 * Fx), Y(y + 3 * Uy - 3 * Fy), X(x - 3 * Ux - 3 * Fx), Y(y - 3 * Uy - 3 * Fy), c);
     else if (u.side == 8) H.pfillcircle(X(x), Y(y), 3 * S, c);
     else if (u.side == 2) T(x - 1, y - 2, std::to_string(u.slot + 1), c);
     float len = float(u.speed * 6);
@@ -1082,7 +1114,7 @@ void drawMfd(Hud& H, int Wd, int Ht, int page, bool tex = false) {
       bool air = u.cls == sim::C_AIR && !u.onGround;
       if (air) {
         bool sideOk = pg == 2 ? (u.side == 2 || u.side == 4) : (u.side == 2 || u.side == 4 || u.side == 8);
-        if (sideOk && !(pg == 4 && !W.radarOn && u.side == 4)) airSymbol(u, ocx, ocy, k);
+        if (sideOk) airSymbol(u, ocx, ocy, k);                  // the original draws them with the radar off too (0xc5 is not read by the page)
       } else if (pg == 2 && u.cls == sim::C_GROUND && u.sub == 2 && u.side == 4) {   // 0x1dc6c: a radar's range (3800 wu)
         float x, y; toScope(u.pos, ocx, ocy, k, x, y);
         CIRC(x, y, 3800 * k, RED); CIRC(x, y, 2, RED);
@@ -1102,7 +1134,7 @@ void drawMfd(Hud& H, int Wd, int Ht, int page, bool tex = false) {
     uint32_t c = air ? RED : CYAN;
     D3 d = sim::wdelta(t.pos, P.pos);
     double r = sim::len(d);
-    T(x, y, upper(t.model), c);
+    T(x, y, t.ident ? upper(t.model) : "????", c);
     if (air) {
       long alt = long(t.pos.y * 16);
       std::snprintf(b, sizeof b, "ALT %ld.%ld", alt / 1000, (alt % 1000) / 100); T(x, y + 6, b, c);
@@ -1191,19 +1223,65 @@ void drawMfd(Hud& H, int Wd, int Ht, int page, bool tex = false) {
       float ncy = R[3] - (R[3] - R[1]) / 4.0f;
       float k = scope(cx, ncy, 150, false);
       symbols(4, cx, ncy, k);
-      // launch zone (0x2065b): AIM-9X at most 0x8E8 wu, AIM-120 0x23A0 wu; the target's distance with an arrow
+      // launch zone gauge (0x2065b): only for the AIM-9X (weapon 1: range 0x8E8 wu, 56 px) and AIM-120 (weapon 2: 0x23A0 wu, 108 px); its origin
+      // is 80 px right of and 32 px below the centre; the bracket / ruler polyline comes from the tables 0x1cf54 / 0x1cf90. Every unit of the shoot
+      // list is a mark at the distance (0x52aaa metric, from the player or - when the player's missile is on its way to it - from that missile)
+      // numbered by its place in the list; the current target is circled and drawn last; an open arrow, a filled one while a missile is in flight.
       int w = W.weapon == 1 || W.weapon == 2 ? W.weapon : 0;
-      if (w) {
-        double maxR = w == 1 ? 0x8E8 : 0x23A0;
-        float x0 = cx + 80, y0 = ncy + 32, H = 50;
-        L(x0, y0 - H, x0, y0, WHITE); L(x0 - 3, y0 - H, x0 + 3, y0 - H, WHITE); L(x0 - 3, y0, x0 + 3, y0, WHITE);
-        std::snprintf(b, sizeof b, "%d", int(maxR / 380)); T(x0 + 4, y0 - H - 3, b, WHITE);
-        if (W.lockTgt && !W.lockTgt->dead) {
-          double r = sim::len(sim::wdelta(W.lockTgt->pos, P.pos));
-          float yy = y0 - float(std::min(1.0, r / maxR)) * H;
-          L(x0 - 6, yy - 2, x0 - 2, yy, RED); L(x0 - 6, yy + 2, x0 - 2, yy, RED);
+      if (w && !W.shootList.empty()) {
+        static const int16_t T1[9][3] = {{0, 0, -32}, {1, -4, -32}, {1, -4, 0}, {1, 0, 0}, {1, 0, -80}, {0, 1, -80}, {1, -2, -80}, {0, 0, -56}, {1, -2, -56}};
+        static const int16_t T2[9][3] = {{0, 0, -48}, {1, -4, -48}, {1, -4, 0}, {1, 0, 0}, {1, 0, -144}, {0, 1, -144}, {1, -2, -144}, {0, 0, -96}, {1, -2, -96}};
+        const int16_t(*tab)[3] = w == 1 ? T1 : T2;
+        float gx = cx + 80, gy = ncy + 32, px0 = 0, py0 = 0;
+        for (int i = 0; i < 9; i++) {
+          float x = gx + tab[i][1], y = gy + tab[i][2];
+          if (tab[i][0] == 1) L(px0, py0, x, y, WHITE);
+          px0 = x; py0 = y;
         }
+        const double maxR = w == 1 ? 0x8E8 : 0x23A0, K = w == 1 ? 56 : 108;
+        const float zero = ncy + (w == 1 ? 8 : -4);
+        CIRC(gx, zero, 2, WHITE);
+        auto d52 = [](D3 d) { double x = std::fabs(d.x), y = std::fabs(d.y), z = std::fabs(d.z), m = std::max({x, y, z}); return m + (x + y + z - m) * (0x5000 / 65536.0); };
+        auto mark = [&](sim::Unit& u, int idx, bool cur) {
+          D3 from = P.pos;
+          bool inFlight = false;
+          for (auto& m : W.missiles) if (!m.dead && m.owner == W.player && m.target == &u) { from = m.pos; inFlight = true; break; }
+          float my = zero - float(d52(sim::wdelta(u.pos, from)) / maxR * K), mx = cx + 76;
+          T(mx - 10 - float(TW(std::to_string(idx))) / 2, my - 2, std::to_string(idx), WHITE);
+          if (cur) CIRC(mx - 9, my, 4, WHITE);
+          if (inFlight) H.pfilltri(X(mx), Y(my), X(mx - 3), Y(my + 3), X(mx - 3), Y(my - 3), WHITE);
+          else { L(mx - 3, my - 3, mx, my, WHITE); L(mx - 3, my + 3, mx, my, WHITE); }
+        };
+        int idx = 0, curIdx = -1;
+        for (sim::Unit* u : W.shootList) {
+          if (!u || u->dead) continue;
+          idx++;
+          if (u == W.lockTgt) curIdx = idx; else mark(*u, idx, false);
+        }
+        if (curIdx > 0) mark(*W.lockTgt, curIdx, true);
       }
+      // altitude ruler (0x20e92: 0x20b94, 0x20ce3, 0x20d1c): ticks every 625 wu of altitude, 16 px apart, labelled 1..7; the own altitude
+      // is a short white bar, the shoot-list targets red chevrons numbered by their place in the list (the current one circled)
+      for (int k = 0; k <= 7; k++) {
+        float y = ncy + 10 - 16.0f * k;
+        L(cx - 90, y, cx - 85, y, WHITE);
+        if (k) T(cx - 85, ncy + 8 - 16.0f * k, std::to_string(k), WHITE);
+      }
+      auto altY = [&](double alt) { return ncy + 10 - float(alt * 16 / 625); };
+      { float y = altY(P.pos.y); L(cx - 78, y, cx - 74, y, WHITE); }
+      auto altMark = [&](sim::Unit& u, int idx, bool cur) {
+        float x0 = cx - 78, y = altY(u.pos.y);
+        L(x0, y, x0 + 3, y - 3, RED); L(x0, y, x0 + 3, y + 3, RED);
+        if (idx > 0) T(x0 + 4, y - 3, std::to_string(idx), RED);
+        if (cur) CIRC(x0 + 9, y, 4, WHITE);
+      };
+      { int idx = 0, curIdx = -1;
+        for (sim::Unit* u : W.shootList) {
+          if (!u || u->dead) continue;
+          idx++;
+          if (u == W.lockTgt) curIdx = idx; else altMark(*u, idx, false);
+        }
+        if (W.lockTgt && !W.lockTgt->dead) altMark(*W.lockTgt, curIdx, true); }
       targetInfo(70, 178);
       break;
     }
@@ -2132,7 +2210,18 @@ struct AutoTest {
         }
         static const int G[4] = {0, 24, 48, 62};
         int k = phase / 30;
-        if (k >= 10) { next("gear_done"); return false; }
+        if (k >= 10) {                                    // the sun (1,1,1 direction, 35 deg up): from the cockpit, aimed at it and slightly beside it
+          if (phase < 308) {
+            selectView(1);
+            static const D3 AIM[4] = {{0.4, 1, 1.5}, {0.4, 1, 1.5}, {0.2, 0.8, 1.5}, {1, 1, 1}};   // glare 0.25 + ghosts, ghosts only, straight at the sun
+            D3 f = sim::norm(AIM[(phase - 300) / 2 % 4]);
+            W.f = f; W.up = sim::norm(D3{0, 1, 0} - f * f.y); W.v = W.f * 1.0; W.yawR = W.pitchR = W.rollR = 0;
+            P.pos.y = W.groundWU(P.pos.x, P.pos.z) + 3000;
+            if (phase % 2 == 1) { shot = true; shotName = "sun_" + std::to_string((phase - 300) / 2); }
+            break;
+          }
+          next("gear_done"); return false;
+        }
         if (k >= 8) {                                     // flaps out, and aileron right (from behind, from above)
           W.f = sim::norm(D3{W.f.x, 0, W.f.z}); W.up = {0, 1, 0}; W.yawR = W.pitchR = W.rollR = 0;
           W.flapPos = k == 8 ? 64 : 0; W.flapsWant = k == 8; W.gearPos = 64;
@@ -2162,6 +2251,7 @@ struct AutoTest {
       case 101: {                                         // F1..F8: a picture of every view
         P.hp = P.maxhp;
         int k = phase / 40;
+        if (k >= 8) { W.shootList.clear(); for (auto& u : W.units) if (u.cls == sim::C_AIR && u.side == 4 && !u.dead && W.shootList.size() < 3) W.shootList.push_back(&u); }   // the attack page shows the shoot list
         if (k == 6 && phase % 40 == 1) { W.lockTgt = target; gInject = {VK_SPACE}; }   // missile for F7
         if (phase % 40 == 1 && k < 14) {
           if (k == 7) gInject.clear();
@@ -2286,7 +2376,7 @@ bool runMenuTest(HDC dc) {
     }
     if (!ok) return false;
   }
-  gMenu.spec.enemy[0] = {3, 2, 3}; gMenu.spec.enemy[1] = {1, 3, 2}; gMenu.spec.ground = 2; gMenu.spec.samNum = 2; gMenu.spec.aaaNum = 4; gMenu.spec.aaaSkill = 2;
+  gMenu.spec.enemy[0] = {3, 2, 3}; gMenu.spec.enemy[1] = {1, 3, 2}; gMenu.spec.ground = 2; gMenu.spec.sam = true; gMenu.spec.aaa = false;
   gMenu.spec.friendly[0] = {3, 1, 2}; gMenu.spec.region = 2; gMenu.spec.tod = 3; gMenu.spec.aim9 = 4; gMenu.spec.jdam = 2;
   gMenu.go(Menu::CREATE_E); shot("create_e");
   gMenu.go(Menu::CREATE_F); shot("create_f");
@@ -2297,10 +2387,10 @@ bool runMenuTest(HDC dc) {
     click(274, 228); int t1 = gMenu.spec.enemy[2].type;            // wing 3 type: +
     click(150, 228); click(150, 228); int t2 = gMenu.spec.enemy[2].type;   // twice -: NONE, then wraps to SU-27 (4)
     click(274, 228);                                                // + again: NONE
-    click(560, 328); int sn = gMenu.spec.samNum;                    // SAM count field: +1
+    click(430, 328); int sn = gMenu.spec.sam ? 1 : 0; click(540, 328); sn = sn * 10 + (gMenu.spec.sam ? 1 : 0);   // SAM: NO box -> 0, then YES box -> 1 (prints 1 after the first)
     gMenu.go(Menu::CREATE_F);
     click(571 + 15, 163); int fn = gMenu.spec.friendly[0].num;      // friendly wing1 count: +
-    click(535 + 7, 328); int ab = gMenu.spec.aim9;                  // AIM-9X 4th box
+    click(535 + 7, 328); int ab = gMenu.spec.aim9;                  // AIM-9X 4th box (index 3 = 6 missiles)
     Menu::Action act = click(520, 450);                               // START MISSION
     if (lg) { std::fprintf(lg, "create: wing3 type +%d, then %d; sam %d; friendly num %d; aim9 %d; start=%d mission=%s created=%d region=%d\n", t1, t2, sn, fn, ab, int(act), gMenu.mission.c_str(), int(gMenu.created), gMenu.spec.region); std::fclose(lg); }
     if (FILE* lg2 = std::fopen((dir + "\\menutest.txt").c_str(), "a")) {
@@ -2822,8 +2912,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   if (gCreateTest) {
     testSpec.enemy[0] = {3, 2, 3}; testSpec.enemy[1] = {4, 1, 2};
     testSpec.friendly[0] = {3, 2, 2};
-    testSpec.samNum = 3; testSpec.samSkill = 1; testSpec.aaaNum = 4; testSpec.ground = 1; testSpec.tod = 3;
-    testSpec.aim9 = 3; testSpec.amraam = 5; testSpec.jdam = 2;
+    testSpec.sam = true; testSpec.aaa = true; testSpec.ground = std::getenv("F22_CTEST_GROUND") ? std::atoi(std::getenv("F22_CTEST_GROUND")) : 1; testSpec.tod = 3;   // F22_CTEST_GROUND: the scenario for the test
+    testSpec.aim9 = 3; testSpec.amraam = 4; testSpec.jdam = 2;
     gCreateSpec = &testSpec;
   }
   if (gAiSoak) {                                        // --aisoak: every mission for 2 minutes of game time, native AI and the original scripts
@@ -3018,6 +3108,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
       if (gMenu.settings.gEffects) { gEffectUpdate(float(dt)); if (!gAutotest || std::getenv("F22_GTEST")) drawGEffect(); }
       else gBlack = gRed = 0;                                   // G effect off (OPTIONS 2)
       drawHud(gW, gH);
+      gR.whiteout(gR.sunGlare(gCamF));                        // 0x37dcf: the glare whitens everything
     }
     if (gAutotest && at.shot) { saveBMP(at.dir + "\\" + at.shotName + ".bmp", gW, gH); at.shot = false; }
     SwapBuffers(dc);

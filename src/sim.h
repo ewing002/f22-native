@@ -92,6 +92,7 @@ struct Unit {
   int lastLaunch = -100000;        // SAM launcher: step of the last launch
   std::vector<Unit*> launchers;    // radar: linked launchers
   bool incomingIR = false, incomingRadar = false, reached = false, wasAirborne = false;
+  bool ident = true;               // +0x46: identified by the player (aircraft start unidentified, see stepIdentify)
   D3 fwd() const { return dirOf(hdg, pitch); }
 };
 
@@ -124,18 +125,14 @@ struct Controls {                  // the player's input for one step (original 
   bool fire = false, brake = false;
 };
 
-// "Create Mission" (enemy.pcx / friendly.pcx): settings of a mission assembled from the QMC0x template
+// "Create Mission" (enemy.pcx / friendly.pcx): the settings of the menu variables 0x140c8.. (the defaults are the original's zeros)
 struct CreateSpec {
-  struct Wing { int type = 0, skill = 1, num = 2; };   // type: 0 none; enemy 1..4 = EF2000, MIG-27, MIG-29, SU-27; ally 1..3 = F-14, F-15, F-16
+  struct Wing { int type = 0, skill = 0, num = 1; };   // type: 0 none; enemy 1..4 = EF2000, MIG-27, MIG-29, SU-27; ally 1..3 = F-14, F-15, F-16; num 1..8 (stored 0..7)
   Wing enemy[4], friendly[2];
-  int ground = 0;                                      // 0 none, 1 chemical plant, 2 nuclear power plant
-  int samSkill = 1, samNum = 0, aaaSkill = 1, aaaNum = 0;
+  int ground = 0;                                      // [0x140cd]: 0 none, 1 chemical plant, 2 nuclear power plant
+  bool sam = false, aaa = false;                       // [0x140ce] / [0x140cf]: the NO / YES boxes
   int region = 0, tod = 1;                             // terrain (island, snow, desert, jungle), time of day 1..5
-  int aim9 = 2, amraam = 4, jdam = 0;
-  bool valid() const {                                 // there is something to destroy
-    for (auto& w : enemy) if (w.type) return true;
-    return ground || samNum || aaaNum;
-  }
+  int aim9 = 0, amraam = 0, jdam = 0;                  // [0x140ca..cc]: the selected box (AIM-9X, AMRAAM 0..4; JDAM 0..2); the load is twice that (0x149df)
 };
 
 class AiBridge;
@@ -272,8 +269,8 @@ class World {
  private:
   void respond(Trigger& t);
   void parseOrf(const Blob& b);
-  void applyCreate(const CreateSpec& cs);
-  std::vector<Unit> pool_;            // the template's multiplayer units (Create Mission samples)
+  void createTemplate(std::vector<uint8_t>& orf, const CreateSpec& cs);   // 0x2fd3e: assembles the mission in the QMC template's records
+  void pruneTriggers();                                                     // 0x23d14: triggers of groups / units that do not exist are switched off
   void stepPlayer(const Controls& c);
   void autopilot(Controls& c);      // 0x2db9b: controls in place of the stick
   double safeAlt() const;           // 0x2d8ab: terrain + 400 wu along the route of the next 30 s
@@ -281,6 +278,7 @@ class World {
   void playerGround(double gh);
   void touchdown(double gh);
   void stepLock();
+  void stepIdentify();                                    // 0x2b710 / 0x2b778: the player identifies aircraft by sight
   void fire(Unit* from, int w, Unit* tgt, double hdg, double pitch, int32_t speed, bool dropPhase);
   void fireGun(Unit* from, D3 dir, D3 vel, int speedRaw, bool aaa);
   void stepMissiles();

@@ -99,7 +99,7 @@ static GLuint grayTexture(const Image& img, std::vector<uint8_t>* keep, float* m
   return t;
 }
 
-bool Terrain::buildTiles(const Res& res, int th, std::vector<uint8_t>& rgba) {
+bool Terrain::buildTiles(const Res& res, int th, std::vector<uint8_t>& rgba, int tod) {
   char nm[32];
   std::snprintf(nm, sizeof nm, "BIN%02d.BIN", th);
   Blob bin = res.get(nm);
@@ -107,11 +107,17 @@ bool Terrain::buildTiles(const Res& res, int th, std::vector<uint8_t>& rgba) {
   // tile set: 128 paletted 128x128 tiles + RGBQUAD palette
   const size_t DATA = 0x208, TRAILER = DATA + 128 * 16384;
   uint8_t pal[768];
-  for (int i = 0; i < 256; i++) {
-    pal[i * 3 + 0] = bin.p[TRAILER + 4 + i * 4 + 2];
-    pal[i * 3 + 1] = bin.p[TRAILER + 4 + i * 4 + 1];
-    pal[i * 3 + 2] = bin.p[TRAILER + 4 + i * 4 + 0];
-  }
+  // The original shows the tiles' indices through the region's PAL<region><tod>.PCX palette (0x2309c / 0x230cb loads it for the screen).
+  // That is the exact colour of every tile at every time of day; the BIN trailer palette is the same only for region 4 (day).
+  std::snprintf(nm, sizeof nm, "PAL%02d%02d.PCX", th, tod);
+  Image im;
+  if (decodePCX(res.get(nm), im)) std::memcpy(pal, im.pal, 768);
+  else
+    for (int i = 0; i < 256; i++) {
+      pal[i * 3 + 0] = bin.p[TRAILER + 4 + i * 4 + 2];
+      pal[i * 3 + 1] = bin.p[TRAILER + 4 + i * 4 + 1];
+      pal[i * 3 + 2] = bin.p[TRAILER + 4 + i * 4 + 0];
+    }
   rgba.assign(size_t(128) * 128 * 128 * 4, 255);
   for (int k = 0; k < 128; k++) {
     const uint8_t* src = bin.p + DATA + (bin.u32(4 + k * 4) & 0xFFFFFF);
@@ -165,7 +171,7 @@ void Terrain::uploadTiles() {
   glTexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE /*GL_TEXTURE_MAX_ANISOTROPY*/, 8.0f);
 }
 
-bool Terrain::load(const Res& res, int th, const std::string& mapName, std::string& err) {
+bool Terrain::load(const Res& res, int th, const std::string& mapName, std::string& err, int tod) {
   char nm[32];
   std::snprintf(nm, sizeof nm, "BIN%02d.BIN", th);
   Blob bin = res.get(nm);
@@ -173,7 +179,7 @@ bool Terrain::load(const Res& res, int th, const std::string& mapName, std::stri
   if (!bin.ok() || !ref.ok() || ref.n < 24576) { err = "Missing terrain data: " + mapName; return false; }
 
   std::vector<uint8_t> rgba;
-  buildTiles(res, th, rgba);
+  palTod = buildTiles(res, th, rgba, tod) && res.has(std::string("PAL") + char('0' + th / 10) + char('0' + th % 10) + char('0' + tod / 10) + char('0' + tod % 10) + ".PCX");
   tileRgba = rgba;
   theaterId = th;
   customTile.assign(128, {}); customW.assign(128, 0);
@@ -543,7 +549,9 @@ void Renderer::drawTerrain(const Terrain& t, const M4& vp, V3 eye, float fog) {
   glUniform1f(tu[T_SNORM], t.shadowNorm);
   glUniform1f(tu[T_FOG], fog);
   glUniform3f(tu[T_SKY], sky[0], sky[1], sky[2]);
-  glUniformMatrix3fv(tu[T_TODM], 1, GL_TRUE, todM); glUniform3f(tu[T_TODC], todC[0], todC[1], todC[2]);
+  static const float I9[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, Z3[3] = {};
+  if (t.palTod) { glUniformMatrix3fv(tu[T_TODM], 1, GL_TRUE, I9); glUniform3f(tu[T_TODC], 0, 0, 0); }   // the tiles have the colours of the time of day
+  else { glUniformMatrix3fv(tu[T_TODM], 1, GL_TRUE, todM); glUniform3f(tu[T_TODC], todC[0], todC[1], todC[2]); }
   glUniform1i(tu[T_TILES], 0); glUniform1i(tu[T_MAPTEX], 1);
   glUniform1i(tu[T_DEPTH], 2); glUniform1i(tu[T_SHADOW], 3);
   glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D_ARRAY, t.tiles);
@@ -765,6 +773,91 @@ bool Renderer::initSky(const Res& res) {
   return skyTex != 0;
 }
 
+// 0x37f27: dot = the cosine between the view axis and the sun; glare = 8 * (dot - 0xe000 / 65536), at most 1 (the glare is cleared every frame, 0x3811c)
+float Renderer::sunGlare(V3 fwd) const {
+  if (!sunShown()) return 0;
+  float d = (fwd.x + fwd.y + fwd.z) / std::sqrt(3.0f);
+  return std::clamp((d - 0xe000 / 65536.0f) * 8, 0.0f, 1.0f);
+}
+
+// 0x37fe7 / 0x37f9c: with the sun within 0xb1e0 / 65536 (cos, about 46 degrees) of the view axis, six copies of the sun quad stand on the line through
+// the point 512 wu ahead of the eye and the sun (in camera space), at 16.16 distances -256, 400, 700, -400, -300, 100 wu from that point, with scales
+// 3, 5, 3, 2, 1, 1 (the object's +0x40 byte is 2, 1, 2, 1, 2, 2: its meaning is not known, taken as the brightness here)
+void Renderer::drawGhosts(const M4& vp, V3 right, V3 up, V3 fwd) {
+  if (!sunShown()) return;
+  const float K = WORLD_UNIT_M;
+  float d = (fwd.x + fwd.y + fwd.z) / std::sqrt(3.0f);
+  if (d <= 0xb1e0 / 65536.0f) return;
+  V3 S{1024, 1024, 1024};
+  float sx = dot(S, right), sy = dot(S, up), sz = dot(S, fwd);
+  V3 v{sx, sy, sz - 512};
+  float l = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+  if (l < 1e-3f) return;
+  v = {v.x / l, v.y / l, v.z / l};
+  static const float KD[6] = {-256, 400, 700, -400, -300, 100}, SC[6] = {3, 5, 3, 2, 1, 1}, BR[6] = {0.30f, 0.16f, 0.30f, 0.16f, 0.30f, 0.30f};
+  // the images fade in with the alignment (a hard-edged full-bright disc jumped into view and swept across the screen)
+  float ramp = std::clamp((d - 0xb1e0 / 65536.0f) / 0.25f, 0.0f, 1.0f);
+  ramp = ramp * ramp * (3 - 2 * ramp);
+  const float hx = 12.0185f, hy = 10.517f;
+  glDisable(GL_DEPTH_TEST);
+  glDepthMask(GL_FALSE);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+  glUseProgram(bprog);
+  glUniformMatrix4fv(glGetUniformLocation(bprog, "uVP"), 1, GL_FALSE, vp.m);
+  glUniform1i(glGetUniformLocation(bprog, "uTex"), 0);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, sunTex[0]);
+  glBindVertexArray(svao);
+  for (int i = 0; i < 6; i++) {
+    float px = KD[i] * v.x, py = KD[i] * v.y, pz = KD[i] * v.z + 512;
+    if (pz <= 1) continue;
+    V3 c = (right * px + up * py + fwd * pz) * K;
+    glUniform3f(glGetUniformLocation(bprog, "uC"), c.x, c.y, c.z);
+    glUniform3f(glGetUniformLocation(bprog, "uRt"), right.x * hx / hy, right.y * hx / hy, right.z * hx / hy);
+    glUniform3f(glGetUniformLocation(bprog, "uUp"), up.x, up.y, up.z);
+    glUniform1f(glGetUniformLocation(bprog, "uS"), hy * SC[i] * K);
+    glUniform1f(glGetUniformLocation(bprog, "uA"), BR[i] * ramp);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  }
+  glBindVertexArray(0);
+  glDisable(GL_BLEND);
+  glDepthMask(GL_TRUE);
+  glEnable(GL_DEPTH_TEST);
+}
+
+// 0x37dcf: every palette entry goes towards white by g (the whole screen, the instruments too)
+void Renderer::whiteout(float g) {
+  if (g <= 0 || !sunTex[0]) return;
+  static GLuint white = 0;
+  if (!white) {
+    std::vector<uint8_t> px(4 * 4, 255);
+    white = uploadRGBA(2, 2, px, false);
+  }
+  M4 id{};
+  id.m[0] = id.m[5] = id.m[10] = id.m[15] = 1;
+  glDisable(GL_DEPTH_TEST);
+  glDepthMask(GL_FALSE);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glUseProgram(bprog);
+  glUniformMatrix4fv(glGetUniformLocation(bprog, "uVP"), 1, GL_FALSE, id.m);
+  glUniform3f(glGetUniformLocation(bprog, "uC"), 0, 0, 0);
+  glUniform3f(glGetUniformLocation(bprog, "uRt"), 1, 0, 0);
+  glUniform3f(glGetUniformLocation(bprog, "uUp"), 0, 1, 0);
+  glUniform1f(glGetUniformLocation(bprog, "uS"), 1);
+  glUniform1f(glGetUniformLocation(bprog, "uA"), g);
+  glUniform1i(glGetUniformLocation(bprog, "uTex"), 0);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, white);
+  glBindVertexArray(svao);
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  glBindVertexArray(0);
+  glDisable(GL_BLEND);
+  glDepthMask(GL_TRUE);
+  glEnable(GL_DEPTH_TEST);
+}
+
 void Renderer::drawSky(const M4& vp, V3 eye, V3 camRight, V3 camUp, float fog) {
   glDisable(GL_DEPTH_TEST);
   glDepthMask(GL_FALSE);
@@ -776,7 +869,7 @@ void Renderer::drawSky(const M4& vp, V3 eye, V3 camRight, V3 camUp, float fog) {
     glUniform3f(glGetUniformLocation(sprog, "uEye"), eye.x, eye.y, eye.z);
     glUniform1f(glGetUniformLocation(sprog, "uH"), H);
     glUniform1f(glGetUniformLocation(sprog, "uR"), 400000.0f);
-    glUniform1f(glGetUniformLocation(sprog, "uTile"), 256 * 16 * WORLD_UNIT_M);   // APPROXIMATION: 16 wu / texel
+    glUniform1f(glGetUniformLocation(sprog, "uTile"), 256 * 8 * WORLD_UNIT_M);    // 8 wu / texel (0xb960: the 12-bit world coordinate << 9, the texel is its top byte)
     glUniform1f(glGetUniformLocation(sprog, "uFog"), fog);
     glUniform3f(glGetUniformLocation(sprog, "uSky"), sky[0], sky[1], sky[2]);
     glUniformMatrix3fv(glGetUniformLocation(sprog, "uTodM"), 1, GL_TRUE, todM);
@@ -787,21 +880,21 @@ void Renderer::drawSky(const M4& vp, V3 eye, V3 camRight, V3 camUp, float fog) {
     glBindVertexArray(svao);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   }
-  // nap / hold
-  // the direction in the original is (1, 1, 1) at every time of day (0x37db0: sun object position, 0x3f6b0: light direction):
-  // 45° azimuth, 35.26° elevation; the disc size (degrees) is estimated
-  static const float SUNDIR[6][3] = {{0, 0, 0}, {45, 35.26f, 3.0f}, {45, 35.26f, 2.5f}, {45, 35.26f, 3.5f}, {0, 0, 0}, {45, 35.26f, 3.5f}};
-  const float* sd = SUNDIR[tod_];
+  // sun / moon: the object at 0x379f0 stands 1024 wu east, up and north of the camera (0x3813c: 0x4000000 on every axis; 1,1,1 is also the light
+  // direction, 0x3f6b0), its scale is 6.0 (+0x6b = 0x60000); SUN.PAK / MOON.PAK is a quad of 24.04 x 21.03 wu. The original object has no turning
+  // towards the camera in the code I read (a quad in the east-up plane would look squashed from this direction); here it is turned to the camera
+  // (round disc), only its size and distance are the original's. The time of day decides whether it is shown (the storm has neither).
+  static const float SHOW[6] = {0, 1, 1, 1, 0, 1};
   int tex = tod_ == 2 ? 1 : 0;
-  if (sd[2] > 0 && sunTex[tex]) {
-    float az = sd[0] * 3.14159265f / 180, el = sd[1] * 3.14159265f / 180, D = 5000;
-    V3 c{std::sin(az) * std::cos(el) * D, std::sin(el) * D, std::cos(az) * std::cos(el) * D};
+  if (SHOW[tod_] > 0 && sunTex[tex]) {
+    const float K = WORLD_UNIT_M, hx = 12.0185f * 6, hy = 10.517f * 6;
+    V3 c{1024 * K, 1024 * K, 1024 * K};
     glUseProgram(bprog);
     glUniformMatrix4fv(glGetUniformLocation(bprog, "uVP"), 1, GL_FALSE, vp.m);
     glUniform3f(glGetUniformLocation(bprog, "uC"), c.x, c.y, c.z);
-    glUniform3f(glGetUniformLocation(bprog, "uRt"), camRight.x, camRight.y, camRight.z);
+    glUniform3f(glGetUniformLocation(bprog, "uRt"), camRight.x * hx / hy, camRight.y * hx / hy, camRight.z * hx / hy);
     glUniform3f(glGetUniformLocation(bprog, "uUp"), camUp.x, camUp.y, camUp.z);
-    glUniform1f(glGetUniformLocation(bprog, "uS"), D * std::tan(sd[2] * 3.14159265f / 180));
+    glUniform1f(glGetUniformLocation(bprog, "uS"), hy * K);
     glUniform1f(glGetUniformLocation(bprog, "uA"), 1.0f);
     glUniform1i(glGetUniformLocation(bprog, "uTex"), 0);
     glActiveTexture(GL_TEXTURE0);

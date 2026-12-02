@@ -133,7 +133,7 @@ void World::parseOrf(const Blob& b) {
     u.mpMode = r[0x20];
     u.pos = {double(x), y >= 0 ? y / 16.0 : -1.0, double(z)};      // y: 1/16 wu (half a foot); <0: on the terrain
     wrapPos(u.pos);
-    if (mpOnly) { if (u.mpMode == 2) pool_.push_back(u); continue; }
+    if (mpOnly) continue;
     units.push_back(u);
   }
   auto section = [&](int sz, auto&& emit) {
@@ -206,67 +206,83 @@ bool World::init(const Res& res, const Exe& exe, const std::string& name, std::s
                     exe.i32(a + 0x20), exe.i32(a + 0x34), exe.u16(a + 0x24), exe.u16(a + 0x26), exe.i32(a + 0x30), {}});
     for (int k = 0; k < 12; k++) perf.back().evMask[k] = exe.u16(a + 0x38 + k * 2);
   }
-  units.clear(); routes_.clear(); taxis_.clear(); triggers_.clear(); radio.clear(); pool_.clear();
+  units.clear(); routes_.clear(); taxis_.clear(); triggers_.clear(); radio.clear();
   std::memset(goalTotal, 0, sizeof goalTotal);
-  parseOrf(b);
-  if (spec) applyCreate(*spec);
+  if (spec) {                                              // Create Mission: the QMC template's records are rewritten before loading (0x2fd3e)
+    std::vector<uint8_t> orf(b.p, b.p + b.n);
+    createTemplate(orf, *spec);
+    Blob mb; mb.p = orf.data(); mb.n = orf.size();
+    parseOrf(mb);
+    tod = std::clamp(spec->tod, 1, 5);                     // [0x1a2f0] = the menu's time of day + 1
+    startAmmo_[1] = 2 * spec->aim9; startAmmo_[2] = 2 * spec->amraam; startAmmo_[3] = 2 * spec->jdam;   // 0x149df: twice the selected box
+    Unit* pl = nullptr;
+    for (auto& u : units) if (u.cls == C_AIR && u.side == 2 && u.model == "F22" && u.wing == 0) { pl = &u; break; }
+    if (!pl) for (auto& u : units) if (u.cls == C_AIR && u.side == 2) { pl = &u; break; }
+    if (pl) pl->route = spec->ground == 2 ? 9 : 0;         // 0x23813: the player's route is the byte +3 of the scenario's table
+  } else parseOrf(b);
+  pruneTriggers();
   units0_ = units;
   return true;
 }
 
-// Create Mission: the template's base and player remain; the enemies and allies are copied according to the settings
-// from the template's unit samples (pool_); every enemy unit and target is a primary goal.
-void World::applyCreate(const CreateSpec& cs) {
-  tod = std::clamp(cs.tod, 1, 5);
-  startAmmo_[1] = cs.aim9; startAmmo_[2] = cs.amraam; startAmmo_[3] = cs.jdam;
-  triggers_.clear(); std::memset(goalTotal, 0, sizeof goalTotal);
-  for (size_t i = units.size(); i-- > 0;)                                   // the configured ones instead of the template's own escort
-    if (units[i].cls == C_AIR && units[i].side == 8) units.erase(units.begin() + long(i));
-  int nextId = 20;
-  auto poolFind = [&](const char* model, int cls, int grp) -> Unit* {
-    for (auto& u : pool_) if (u.model == model && (cls < 0 || u.cls == cls) && (grp < 0 || u.group == grp)) return &u;
-    return nullptr;
-  };
-  auto addGoal = [&](int id) { triggers_.push_back({1, 0, id, 3, 0, 0}); goalTotal[0]++; };   // kind 1: unit identifier
-  auto spawnWing = [&](const char* model, int n, int side, int grp, int route, int skill, double spread, bool goal) {
-    Unit* t = poolFind(model, C_AIR, -1);
-    if (!t || route >= int(routes_.size()) || routes_[route].empty() || n <= 0) return;
-    for (int k = 0; k < n && nextId < 255; k++) {
-      Unit u = *t;
-      u.side = side; u.group = grp; u.wing = (k || grp == 7) ? 1 : 0; u.slot = k + (grp == 7); u.id = nextId++;   // the leader of group 7 is the player
-      u.route = route; u.airStart = 1; u.formation = 3; u.skill = std::clamp(skill, 0, 3); u.mpMode = 0;
-      D3 w = routes_[route][0].pos;
-      u.pos = {w.x + 80.0 * k, w.y, w.z + 60.0 * k};
-      wrapPos(u.pos);
-      u.dormant = 0; u.activeFlag = 0;
-      units.push_back(u);
-      if (goal) addGoal(u.id);
-    }
-  };
-  static const char* EN[4] = {"EF2000", "MIG27", "MIG29", "SU27"};
-  static const char* FR[3] = {"F14", "F15", "F16"};
-  for (int k = 0; k < 4; k++)
-    if (cs.enemy[k].type >= 1 && cs.enemy[k].type <= 4)
-      spawnWing(EN[cs.enemy[k].type - 1], cs.enemy[k].num, 4, 12 + k, (k & 1) ? 15 : 5, cs.enemy[k].skill, 80, true);
-  for (int k = 0; k < 2; k++)
-    if (cs.friendly[k].type >= 1 && cs.friendly[k].type <= 3)
-      spawnWing(FR[cs.friendly[k].type - 1], cs.friendly[k].num, 8, k ? 11 : 7, 7, cs.friendly[k].skill, 80, false);
-  auto copyGround = [&](const char* model, int grp, int n, int skill, bool goal) {
-    int c = 0;
-    for (auto& p : pool_) {
-      if (c >= n || p.model != model || (grp >= 0 && p.group != grp) || nextId >= 255) continue;
-      Unit u = p; u.id = nextId++; u.skill = std::clamp(skill, 0, 3); u.mpMode = 0; u.dormant = 0;
-      units.push_back(u); c++;
-      if (goal) addGoal(u.id);
-    }
-  };
-  if (cs.ground == 1) copyGround("GSP_11H", -1, 4, 1, true);              // "chemical plant": four objects
-  else if (cs.ground == 2) copyGround("GSP_08", -1, 4, 1, true);          // "nuclear power plant"
-  if (cs.samNum > 0) {
-    copyGround("RDAR_03", 5, 3, cs.samSkill, false);                      // the missile batteries' radars
-    copyGround("SA2", 5, cs.samNum, cs.samSkill, true);
+// 0x23d14 (called by the mission start 0x23db9): a trigger whose subject group / unit does not exist is switched off (kind and response 0xff), so it
+// is not a goal either. (The air groups count the aircraft created at the load, the ground groups every other object.)
+void World::pruneTriggers() {
+  for (auto& t : triggers_) {
+    bool exists = true;
+    if (t.kind == 0) { exists = false; for (auto& u : units) if (u.cls == C_AIR && u.group == t.subject) { exists = true; break; } }
+    else if (t.kind == 2) { exists = false; for (auto& u : units) if (u.cls != C_AIR && u.group == t.subject) { exists = true; break; } }
+    else if (t.kind == 1) { exists = false; for (auto& u : units) if (u.id == t.subject) { exists = true; break; } }
+    if (!exists) { t.kind = 0xff; t.resp = 0xff; }
   }
-  if (cs.aaaNum > 0) copyGround("ARTEMIS", 6, cs.aaaNum, cs.aaaSkill, true);
+  std::memset(goalTotal, 0, sizeof goalTotal);
+  for (auto& t : triggers_) if (t.resp == 3) goalTotal[std::min<int>(t.a, 3)]++;
+}
+
+// Create Mission (0x2fd3e..0x2fcb5): the original does not build units. The QMC templates hold every possible unit as a record of
+// the multiplayer kind (+0x20 = 2) with the required player count in +0x21; the menu's choices switch records on (+0x21 = 0), and swap
+// the model (+0x10), the performance class (+0x13) and the skill (+0x18) of the chosen flights' records. Three scenario tables (0x2f81c,
+// selected by the ground target): the groups of the ground target, the SAM and the AAA objects, byte 3 = the player's route, the four enemy
+// flight groups and the two friendly ones. "Nuclear" is another scenario (other groups and flights), not just another target.
+void World::createTemplate(std::vector<uint8_t>& orf, const CreateSpec& cs) {
+  struct Scn { int ground[3], route, enemy[4], friendly[2]; };
+  static const Scn SCN[3] = {{{4, 5, 6}, 0, {0, 1, 2, 3}, {11, 13}}, {{4, 5, 6}, 0, {0, 1, 2, 3}, {11, 13}}, {{8, 9, 10}, 9, {4, 5, 6, 19}, {14, 16}}};
+  static const int EMODEL[4] = {18, 36, 37, 51}, ESUB[4] = {4, 5, 6, 7};      // 0x2f83a / 0x2f841: EF2000, MIG-27, MIG-29, SU-27
+  static const int FMODEL[3] = {19, 20, 21}, FSUB[3] = {1, 2, 3};            // 0x2f83e / 0x2f845: F-14, F-15, F-16
+  const Scn& sc = SCN[std::clamp(cs.ground, 0, 2)];
+  auto u32 = [&](size_t o) { uint32_t v; std::memcpy(&v, &orf[o], 4); return v; };
+  size_t p = 0x288 + size_t(u32(0x284)) * 16;
+  uint32_t cnt = u32(p); p += 4;
+  int eleft[4], fleft[2];                                                   // 0x2df66 / 0x2df76: the units still wanted per flight (stored count = number - 1)
+  for (int k = 0; k < 4; k++) eleft[k] = cs.enemy[k].num - 1;
+  for (int k = 0; k < 2; k++) fleft[k] = cs.friendly[k].num - 1;
+  for (uint32_t k = 0; k < cnt; k++, p += 40) {
+    uint8_t* r = &orf[p];
+    int cls = r[0x12], side = r[0x0D], grp = r[0x14];
+    if (cls == 0) {                                                         // aircraft (0x2fd12)
+      if (side & 4) {
+        for (int e = 0; e < 4; e++) {
+          if (grp != sc.enemy[e] || !cs.enemy[e].type || eleft[e] < 0) continue;
+          eleft[e]--;
+          int t = cs.enemy[e].type - 1;
+          r[0x10] = uint8_t(EMODEL[t]); r[0x11] = 0; r[0x13] = uint8_t(ESUB[t]); r[0x21] = 0; r[0x18] = uint8_t(cs.enemy[e].skill);
+          break;
+        }
+      } else if (side & 8) {
+        for (int f = 0; f < 2; f++) {
+          if (grp != sc.friendly[f] || !cs.friendly[f].type || fleft[f] < 0) continue;
+          fleft[f]--;
+          int t = cs.friendly[f].type - 1;
+          r[0x10] = uint8_t(FMODEL[t]); r[0x11] = 0; r[0x13] = uint8_t(FSUB[t]); r[0x21] = 0; r[0x18] = uint8_t(cs.friendly[f].skill);
+          break;
+        }
+      }
+    } else if (cls != 3 && (side & 4)) {                                    // ground objects (0x2fc04)
+      if (grp == sc.ground[1]) { if (cs.sam) r[0x21] = 0; }
+      else if (grp == sc.ground[2]) { if (cs.aaa) r[0x21] = 0; }
+      else if (grp == sc.ground[0]) { if (cs.ground) r[0x21] = 0; }
+    }
+  }
 }
 
 void World::enableAiVm(const std::vector<uint8_t>* img) { ai_ = std::make_shared<AiBridge>(img); }
@@ -314,6 +330,7 @@ void World::restart() {
   P.isPlayer = true; P.hp = P.maxhp = 512;                   // 0x238c2
   for (auto& u : units) if (u.pos.y < 0) u.pos.y = groundWU(u.pos.x, u.pos.z);
   for (auto& u : units) u.onGround = u.cls != C_AIR || u.pos.y <= groundWU(u.pos.x, u.pos.z) + 1;
+  for (auto& u : units) u.ident = u.cls != C_AIR || &u == player;   // +0x46: ground objects and the player are known, aircraft are not (0x26ba8, 0x2af3c)
   // player flight state
   for (int k = 0; k < 4; k++) ammo[k] = startAmmo_[k];
   ammo[0] = 480; chaff = flares = 100;
@@ -730,13 +747,13 @@ void World::cycleWeapon() {                               // 0x3a536
     if (weapon == 0 || ammo[weapon] > 0) break;
   }
   lockState = 0;
-  say(std::string("Fegyver: ") + wdef[weapon].name, 1.5f);
+  say(std::string("Weapon: ") + wdef[weapon].name, 1.5f);
 }
 
 void World::selectWeapon(int w) {                        // 0x3a536: class 0 cannon, 1 SIDEWINDER, 2 AMRAAM, 3 JDAM
   weapon = w & 3;
   lockState = 0;
-  say(std::string("Fegyver: ") + wdef[weapon].name, 1.5f);
+  say(std::string("Weapon: ") + wdef[weapon].name, 1.5f);
 }
 
 // ---------------------------------------------------------------- target selection (the original's 0x30974..0x31022)
@@ -1002,6 +1019,28 @@ bool World::wingCommand(int cmd) {
     snd(SND[msg], player->pos, 0xC8, 1, false);
   }
   return true;
+}
+
+// 0x2b710: the player's target is identified within 1140 wu (0x474, distance 0x52aaa); 0x2b778 every 64 steps: every unidentified aircraft
+// within 15200 wu (0x3b60) that is in the square cone ahead (|x|, |y| <= z / 2, 0x2a6cc) with a clear line of sight (0x30c05) is identified.
+void World::stepIdentify() {
+  if (!player || player->hp <= 0 || ejected || crashed) return;
+  auto dist = [&](const Unit& t) {
+    D3 d = wdelta(t.pos, player->pos);
+    double x = std::fabs(d.x), y = std::fabs(d.y), z = std::fabs(d.z);
+    double mx = std::max({x, y, z});
+    return mx + (x + y + z - mx) * (0x5000 / 65536.0);
+  };
+  if (lockTgt && !lockTgt->dead && !lockTgt->ident && dist(*lockTgt) < 0x474) lockTgt->ident = true;
+  if (stepNo & 63) return;
+  D3 right = cross(up, f);
+  for (auto& u : units) {
+    if (u.dead || u.ident || u.cls != C_AIR || &u == player || dist(u) >= 0x3b60) continue;
+    D3 d = wdelta(u.pos, player->pos);
+    double bx = dot(d, right), by = dot(d, up), bz = dot(d, f);
+    if (bz < 1.0 / 16 || std::fabs(bx) > bz / 2 || std::fabs(by) > bz / 2) continue;
+    if (lineOfSight(u)) u.ident = true;
+  }
 }
 
 void World::stepLock() {                                  // 0x2a79b, every 2nd step
@@ -1724,6 +1763,7 @@ void World::step(const Controls& cIn) {
       } else if (bayPos > 0) bayPos--;
     }
     stepLock();
+    stepIdentify();
     // automatic countermeasure release (0x2b868): every 64 steps, if a missile approaches within 760 wu
     if ((stepNo & 63) == 0) {
       double best = 760;
