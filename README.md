@@ -26,6 +26,7 @@ launcher) point to a game folder elsewhere.
 | `textures\*.png` | optional | made by the program itself (launcher: "Export textures", or `--dumptex`), then edited by you | replaced textures |
 | `f22native.sav` | created | the program | settings, campaign progress, pilot statistics |
 | `f22launcher.ini` | created | the launcher | the launcher's own choices (game folder, window size, skip intro, original AI) |
+| `f22input.ini` | optional | the launcher's **Controls...** window | key, joystick and game controller bindings and axes; without it the original layout applies |
 
 Minimal layout:
 ```
@@ -79,6 +80,12 @@ Start **`f22launcher.exe`** and press **Play**, or start `f22native.exe` directl
 
 "Export textures" runs the texture dump in the background, "Open textures folder" opens `textures\`, "Read me" opens this file.
 
+**Controls...** opens the bindings window: every action (flight controls, weapons, targets, gear, flaps, radar, autopilot, throttle
+steps, views, pause ...) can get its own key, joystick button / POV direction and game controller (Xbox / XInput) button. Select the
+action, press "Set key" / "Set joystick button" / "Set controller button", then the key or button; it is taken away from any other
+action. The joystick and controller axes (pitch, roll, rudder, throttle) can be chosen, inverted and given a dead zone; the window shows
+each axis live. "All defaults" brings back the original layout. Details: `docs/FEATURES.md` ("Rebinding keys, joystick and game controller").
+
 Command line:
 ```
 f22native.exe                       original menu: quick mission, campaigns, briefing, map
@@ -92,7 +99,7 @@ f22native.exe --nointro             skip the start-up videos
 ```
 Keys follow the original layout by **scan code** (physical key position); the full table, the views, the autopilot and the wingman commands
 are in `docs/FEATURES.md`. Self-tests: `--autotest`, `--menutest`, `--flowtest`, `--viewtest`, `--geartest`, `--fxtest`, `--wingtest`, `--ilstest`,
-`--soundtest`, `--aivmtest`, `--aiflight`, `--createtest`, `--ejecttest`, `--exetest` (they write logs and screenshots next to the exe).
+`--soundtest`, `--aivmtest`, `--aiflight`, `--createtest`, `--ejecttest`, `--exetest`, `--inputtest`, `--shadowtest` (they write logs and screenshots next to the exe).
 
 ## Building
 Windows only. CMake 3.20+ and either Visual Studio 2022 (MSVC) or MinGW-w64 / clang; no other dependency (the Khronos OpenGL headers are in `third_party/`).
@@ -106,13 +113,15 @@ a zip to releases made from a tag like `v1.0`.
 
 ## Repository layout
 - `src/` – the program (`sim.cpp` simulation and the in-memory `F22.EXE` decryption, `world.cpp` renderer and models, `menu.cpp` original menus, `hud.cpp`, `audio.cpp`, `fx.cpp`, `kdv.cpp` video,
-  `aivm.cpp` / `aiunit.cpp` / `aibridge.cpp` original AI bytecode interpreter and its host, `imgio.cpp` PNG/BMP I/O); `src/launcher/` – the launcher.
+  `aivm.cpp` / `aiunit.cpp` / `aibridge.cpp` original AI bytecode interpreter and its host, `imgio.cpp` PNG/BMP I/O, `input.cpp` key / joystick /
+  game controller bindings); `src/launcher/` – the launcher (`launcher.cpp`) and its Controls window (`controls.cpp`).
 - `tools/` – Python reverse-engineering tools (`f22unpack.py`, `f22res.py`, `f22model.py`, `f22terrain.py`, `f22script.py`, `f22kdv.py`) and `package.py` (release zip).
 - `docs/FEATURES.md` – behaviour, controls and approximations; `docs/AI_VM.md` – the original AI bytecode machine; `CLAUDE.md` – handover notes for development.
 
 ## Status
 Playable: all campaigns and missions, the original menus and medals, mission goals and triggers, flight model, weapons, AI, wingman commands, HUD and MFD
-pages, sound and music, videos, create-mission, plus additions (launcher, fullscreen, window size, G-effect switch, ILS, HD / replaceable textures). Known approximations are listed
+pages, sound and music, videos, create-mission, plus additions (launcher, rebindable keys / joystick / game controller, fullscreen, window size,
+G-effect switch, ILS, HD / replaceable textures). Known approximations are listed
 in `docs/FEATURES.md`. Multiplayer is not implemented.
 
 This is a fan project for personal use and preservation; it is not affiliated with NovaLogic.

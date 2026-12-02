@@ -31,6 +31,7 @@
 #include "vmath.h"
 #include "world.h"
 #include "imgio.h"
+#include "input.h"
 
 using sim::D3;
 
@@ -84,9 +85,18 @@ const std::set<std::string> AIR_GEAR = {"WHEEL1", "WHEEL2", "WHEEL3", "WHEEL4", 
                                         "WHEEL9", "WHEEL10", "MWEEL1", "MWEEL2", "MWEEL3", "MWEEL4", "MWEEL5", "MWEEL6",
                                         "MWEEL7", "MWEEL8", "MWEEL9", "MWEEL10"};
 
+inp::Config gInput;                                  // key / joystick / game controller bindings (f22input.ini, input.h)
+
+// A held key, by its original meaning: when the action of that key is bound to another key, the other key is read.
 bool keyDown(int vk) {
   if (gAutotest) return gInject.count(vk) != 0;
-  return GetForegroundWindow() == gWnd && (GetAsyncKeyState(vk) & 0x8000);
+  if (GetForegroundWindow() != gWnd) return false;
+  int K = inp::vkToK(vk);
+  if (K) {
+    int ph = gInput.physOf(K);
+    if (ph != K) { int v = inp::kToVk(ph); return v && (GetAsyncKeyState(v) & 0x8000); }
+  }
+  return GetAsyncKeyState(vk) & 0x8000;
 }
 V3 toV(D3 d) { return {float(d.x), float(d.y), float(d.z)}; }
 // world unit -> metre, the "image copy" nearest to the camera (the world wraps around)
@@ -171,90 +181,17 @@ void applyRadii() {
   for (size_t i = 0; i < W.units.size(); i++) if (gUnitModel[i]) W.units[i].radius = gUnitModel[i]->radiusWU;
 }
 
-// ---------------------------------------------------------------- joystick (winmm)
+// ---------------------------------------------------------------- joystick (winmm) and game controller (XInput)
 // The original (0x28304, 0x614ec..0x614f8): X / Y axis = stick (±127), 3rd axis = throttle (if present), 4th = rudder
-// (if present); buttons: fire, weapon, target, countermeasures, gear, flaps, brake. Dead zone 8 %.
-struct Joy {
-  bool present = false, hasZ = false, hasR = false, hasPov = false;
-  int id = 0, nbtn = 0;
-  float x = 0, y = 0, z = 0, r = 0;
-  DWORD btn = 0, prevBtn = 0;
-  int lastThr = -1;
-  float raw(DWORD v, DWORD lo, DWORD hi) { return hi > lo ? (float(v) - lo) / float(hi - lo) : 0.5f; }
-  void init() {
-    JOYCAPSW c;
-    for (int i = 0; i < 16; i++)
-      if (joyGetDevCapsW(i, &c, sizeof c) == JOYERR_NOERROR) {
-        JOYINFOEX j = {sizeof j, JOY_RETURNALL};
-        if (joyGetPosEx(i, &j) != JOYERR_NOERROR) continue;
-        present = true; id = i; hasZ = (c.wCaps & JOYCAPS_HASZ) != 0; hasR = (c.wCaps & JOYCAPS_HASR) != 0; hasPov = (c.wCaps & JOYCAPS_HASPOV) != 0;
-        nbtn = int(c.wNumButtons);
-        lo[0] = c.wXmin; hi[0] = c.wXmax; lo[1] = c.wYmin; hi[1] = c.wYmax; lo[2] = c.wZmin; hi[2] = c.wZmax; lo[3] = c.wRmin; hi[3] = c.wRmax;
-        std::snprintf(name, sizeof name, "%ls", c.szPname);
-        break;
-      }
-  }
-  DWORD lo[4] = {}, hi[4] = {};
-  char name[64] = {};
-  static float dz(float v) { v = v * 2 - 1; float a = std::fabs(v); if (a < 0.08f) return 0; return (v < 0 ? -1.0f : 1.0f) * std::min(1.0f, (a - 0.08f) / 0.92f); }
-  void poll() {
-    if (!present) return;
-    JOYINFOEX j = {sizeof j, JOY_RETURNALL};
-    if (joyGetPosEx(id, &j) != JOYERR_NOERROR) { present = false; return; }
-    x = dz(raw(j.dwXpos, lo[0], hi[0])); y = dz(raw(j.dwYpos, lo[1], hi[1]));
-    z = hasZ ? raw(j.dwZpos, lo[2], hi[2]) : 0.5f; r = hasR ? dz(raw(j.dwRpos, lo[3], hi[3])) : 0;
-    prevBtn = btn; btn = j.dwButtons;
-  }
-  bool pressed(int b) const { return (btn & (1u << b)) && !(prevBtn & (1u << b)); }
-  bool down(int b) const { return (btn & (1u << b)) != 0; }
-};
-Joy gJoy;
+// (if present); buttons: fire, weapon, target, countermeasures, gear, flaps, brake. Here every button and axis can be
+// rebound (f22input.ini, the launcher's Controls window; input.h). An XInput controller is read only through XInput:
+// Windows also lists it as a winmm joystick, and reading it both ways made every button do two things (issue #2).
+inp::Joystick gJoy;
+inp::Gamepad gPad;
 bool gJoyTest = false;
+int gJoyLastThr = -1, gPadLastThr = -1;              // throttle axis: acts only on change, so the keys work too
+int gRepeat[inp::N_ACT] = {};
 void applySettings();
-
-
-// ---------------------------------------------------------------- game controller (XInput: Xbox and compatible)
-// XInput is loaded at run time from the system DLL (no external library).
-struct XiGamepad { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; };
-struct XiState { DWORD packet; XiGamepad pad; };
-struct Pad {
-  typedef DWORD(WINAPI* GetStateFn)(DWORD, XiState*);
-  GetStateFn getState = nullptr;
-  bool present = false;
-  int idx = 0;
-  float lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
-  WORD btn = 0, prev = 0;
-  enum { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, START = 0x10, BACK = 0x20, LS = 0x40, RS = 0x80, LB = 0x100, RB = 0x200, A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000 };
-  void init() {
-    HMODULE m = LoadLibraryA("xinput1_4.dll");
-    if (!m) m = LoadLibraryA("xinput1_3.dll");
-    if (!m) m = LoadLibraryA("xinput9_1_0.dll");
-    if (m) getState = reinterpret_cast<GetStateFn>(GetProcAddress(m, "XInputGetState"));
-    poll();
-  }
-  static float stick(SHORT v) {                         // dead zone per axis 24 %
-    float f = float(v) / 32767.0f, a = std::fabs(f);
-    if (a < 0.24f) return 0;
-    return (f < 0 ? -1.0f : 1.0f) * std::min(1.0f, (a - 0.24f) / 0.76f);
-  }
-  void poll() {
-    if (!getState) return;
-    XiState st = {};
-    present = false;
-    for (int k = 0; k < 4 && !present; k++) {
-      int i = (idx + k) & 3;
-      if (getState(DWORD(i), &st) == 0) { present = true; idx = i; }
-    }
-    if (!present) { btn = prev = 0; return; }
-    lx = stick(st.pad.lx); ly = stick(st.pad.ly); rx = stick(st.pad.rx); ry = stick(st.pad.ry);
-    lt = st.pad.lt / 255.0f; rt = st.pad.rt / 255.0f;
-    prev = btn; btn = st.pad.buttons;
-  }
-  bool pressed(WORD b) const { return (btn & b) && !(prev & b); }
-  bool down(WORD b) const { return (btn & b) != 0; }
-};
-Pad gPad;
-int gPadRepeat = 0;
 
 // ---------------------------------------------------------------- input -> original control record
 sim::Controls readControls() {
@@ -269,23 +206,33 @@ sim::Controls readControls() {
   if (W.player && W.player->onGround && c.rudder == 0) c.rudder = c.stickX;   // taxiing: A/D also steers (convenience)
   c.fire = keyDown(VK_SPACE);
   c.brake = keyDown('B');
-  if (gJoy.present && gMenu.settings.joy && !gAutotest && GetForegroundWindow() == gWnd) {
-    // the stick: the axis replaces the key (the larger deflection wins)
-    int jy = int(std::lround(gJoy.y * 127)) * (gInvert ? -1 : 1), jx = int(std::lround(gJoy.x * 127)), jr = int(std::lround(gJoy.r * 127));
-    if (std::abs(jy) > std::abs(c.stickY)) c.stickY = jy;        // y: down (+) = pull, like the down arrow
-    if (std::abs(jx) > std::abs(c.stickX)) c.stickX = jx;
-    if (std::abs(jr) > std::abs(c.rudder)) c.rudder = jr;
-    c.fire = c.fire || gJoy.down(0);
-    c.brake = c.brake || gJoy.down(6);
-  }
-  if (gPad.present && gMenu.settings.joy && !gAutotest && GetForegroundWindow() == gWnd) {
-    // left stick: stick (forward = nose down), right stick X: rudder, RT: fire, LT: brake
-    int py = int(std::lround(-gPad.ly * 127)) * (gInvert ? -1 : 1), px = int(std::lround(gPad.lx * 127)), pr = int(std::lround(gPad.rx * 127));
-    if (std::abs(py) > std::abs(c.stickY)) c.stickY = py;
-    if (std::abs(px) > std::abs(c.stickX)) c.stickX = px;
-    if (std::abs(pr) > std::abs(c.rudder)) c.rudder = pr;
-    c.fire = c.fire || gPad.rt > 0.4f;
-    c.brake = c.brake || gPad.lt > 0.4f;
+  if (!gAutotest && gMenu.settings.joy && GetForegroundWindow() == gWnd) {
+    // joystick / game controller: an axis replaces the key when its deflection is larger; bound buttons act like the keys
+    using namespace inp;
+    auto take = [](int& dst, float v) { int x = int(std::lround(v * 127)); if (std::abs(x) > std::abs(dst)) dst = x; };
+    int inv = gInvert ? -1 : 1;
+    auto digital = [&](bool (*dn)(int act), int& stickY, int& stickX, int& rud) {
+      int py = dn(PITCH_UP) - dn(PITCH_DOWN), px = dn(ROLL_R) - dn(ROLL_L), pr = dn(RUD_R) - dn(RUD_L);
+      if (py) stickY = py * 127 * inv;
+      if (px) stickX = px * 127;
+      if (pr) rud = pr * 127;
+    };
+    if (gJoy.present && gInput.joyOn) {
+      take(c.stickY, gJoy.axis(gInput.joyAx[AX_PITCH], gInput.joyDead) * inv);   // back = +1 = pull, like the Down arrow
+      take(c.stickX, gJoy.axis(gInput.joyAx[AX_ROLL], gInput.joyDead));
+      take(c.rudder, gJoy.axis(gInput.joyAx[AX_RUDDER], gInput.joyDead));
+      digital([](int a) { return gJoy.down(gInput.b[a].joy); }, c.stickY, c.stickX, c.rudder);
+      c.fire = c.fire || gJoy.down(gInput.b[FIRE].joy);
+      c.brake = c.brake || gJoy.down(gInput.b[BRAKE].joy);
+    }
+    if (gPad.present && gInput.padOn) {
+      take(c.stickY, gPad.axis(gInput.padAx[AX_PITCH], gInput.padDead) * inv);
+      take(c.stickX, gPad.axis(gInput.padAx[AX_ROLL], gInput.padDead));
+      take(c.rudder, gPad.axis(gInput.padAx[AX_RUDDER], gInput.padDead));
+      digital([](int a) { return gPad.down(gInput.b[a].pad); }, c.stickY, c.stickX, c.rudder);
+      c.fire = c.fire || gPad.down(gInput.b[FIRE].pad);
+      c.brake = c.brake || gPad.down(gInput.b[BRAKE].pad);
+    }
   }
   return c;
 }
@@ -547,10 +494,14 @@ void render(int Wd, int Ht) {
   gFx.draw(W, gUnitModel, items, [](D3 p) { return rpos(p); }, [](V3 p) { return billboard(p); },
            [](double h, double p, double r) { return attitude(h, p, r); }, &AIR_GEAR);
 
-  // shadows (flat projection of aircraft and ground units; the cockpit has none for the own aircraft)
+  // shadows (flat projection of aircraft and ground units; the cockpit has none for the own aircraft).
+  // Order: the models lying on the ground (runways) first, then the shadows, then every other model. The shadow lies on the
+  // ground, so anything standing in front of it must cover it; drawn after the models, its depth bias (needed against the
+  // terrain) let it show through buildings and aircraft, the more so the farther away they were (issue #1).
   gR.beginModels(gVP, gCamPos, gFogDist);
-  for (auto& it : items) gR.drawModel(it, gCamPos, 0, now);
+  for (auto& it : items) if (it.decal) gR.drawModel(it, gCamPos, 0, now);
   for (auto& it : items) if (it.shadowY < 1e8f) gR.drawShadow(it, gCamPos);
+  for (auto& it : items) if (!it.decal) gR.drawModel(it, gCamPos, 0, now);
   glEnable(GL_BLEND); glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR); glDepthMask(GL_FALSE);
   for (auto& it : items) gR.drawModel(it, gCamPos, 1, now);
   glDisable(GL_BLEND); glDepthMask(GL_TRUE);
@@ -1619,6 +1570,91 @@ void toggleFullscreen(HWND h) {
   }
 }
 
+// A flight key by its original scan code (0x27c0a: scan code; Shift / Ctrl / Alt), after the bindings were applied.
+void flightKey(int sc, bool ext, bool shift, bool ctrl, bool alt) {
+  if (alt && sc == 0x11) { gOrbYaw = gOrbPitch = gOrbYawV = gOrbPitchV = 0; return; }   // Alt+W: view back to default (0x53626)
+  if (ctrl && !alt) {                              // wingman commands (0x283e5: Ctrl+C/E/P/F/M)
+    if (sc == 0x19) W.wingCommand(1);              // Ctrl+P: patrol route
+    if (sc == 0x21) W.wingCommand(2);              // Ctrl+F: formation
+    if (sc == 0x12) W.wingCommand(3);              // Ctrl+E: attack
+    if (sc == 0x32) W.wingCommand(4);              // Ctrl+M: the player's target
+    if (sc == 0x2E) W.wingCommand(5);              // Ctrl+C: cover
+    if (sc == 0x24) W.eject();                     // Ctrl+J: eject (0x283e5 -> 0x17 -> 0xe310)
+    return;
+  }
+  if (alt) return;
+  if (sc >= 0x3B && sc <= 0x42) { selectView(sc - 0x3B); return; }        // F1..F8 (0x2998c)
+  if (!ext && (sc == 0x33 || sc == 0x34)) {                                  // , . : HUD brightness (addition)
+    gHud.brightness = std::clamp(gHud.brightness + (sc == 0x34 ? 0.2f : -0.2f), 0.2f, 1.0f);
+    W.say("HUD BRIGHTNESS " + std::to_string(int(gHud.brightness * 100 + 0.5f)) + "%", 1.5f);
+    return;
+  }
+  if (sc == 0x43 || sc == 0x44 || sc == 0x57 || sc == 0x58) {                // F9..F12: time acceleration (0x53f49)
+    static const int TS[4] = {1, 2, 4, 6};
+    gTimeScale = TS[sc == 0x43 ? 0 : sc == 0x44 ? 1 : sc == 0x57 ? 2 : 3];
+    W.say(std::to_string(gTimeScale) + "X TIME COMPRESSION", 2);
+    return;
+  }
+  if (ext) return;
+  switch (sc) {                                    // 0x283e5 command table, 0x27b86 executors
+    case 0x02: W.selectWeapon(2); break;           // 1: AMRAAM
+    case 0x03: W.selectWeapon(1); break;           // 2: SIDEWINDER
+    case 0x04: W.selectWeapon(0); break;           // 3: cannon
+    case 0x05: W.selectWeapon(3); break;           // 4: JDAM
+    case 0x06: W.throttleKey(0); break;            // 5..0, -: 0, 60, 70 ... 110 % (0x27519–0x275aa)
+    case 0x07: W.throttleKey(60); break;
+    case 0x08: W.throttleKey(70); break;
+    case 0x09: W.throttleKey(80); break;
+    case 0x0A: W.throttleKey(90); break;
+    case 0x0B: W.throttleKey(100); break;
+    case 0x0C: W.throttleKey(110); break;
+    case 0x11: W.cycleWeapon(); break;             // W
+    case 0x0F: W.cycleTargets(true, shift ? -1 : 1); break;   // Tab / Shift+Tab: air target
+    case 0x28: W.nearestTarget(true); break;       // ': nearest air target
+    case 0x1A: W.cycleTargets(false, -1); break;   // [ ]: ground target
+    case 0x1B: W.cycleTargets(false, 1); break;
+    case 0x1C:                                     // Enter: ground target; restart after a crash
+      if (W.crashed) { W.restart(); gFx.reset(); applyRadii(); snapshot(); gCamInit = false; selectView(1, false); }
+      else W.nearestTarget(false);
+      break;
+    case 0x22: W.toggleGear(); break;              // G
+    case 0x21: W.toggleFlaps(); break;             // F
+    case 0x2E: W.countermeasures(); break;         // C
+    case 0x13: W.toggleRadar(); break;             // R
+    case 0x1E: W.toggleAutopilot(2); break;        // A: AUTOPILOT
+    case 0x26: W.toggleAutopilot(1); break;        // L: AUTOLEVEL
+    case 0x23: W.homeWaypoint(); break;            // H: home
+    case 0x31: W.nextWaypoint(); break;            // N: next waypoint
+    case 0x19: gPaused = !gPaused; break;          // P
+    case 0x32: gGoals = !gGoals; break;            // M: mission goals (0x5372e)
+    case 0x47: selectView(8); break;               // numeric 7, 9, 4, 5, 6, 2: MFD pages
+    case 0x49: selectView(9); break;
+    case 0x4B: selectView(10); break;
+    case 0x4C: selectView(11); break;
+    case 0x4D: selectView(12); break;
+    case 0x50: selectView(13); break;
+    case 0x1F: if (curMode() == VM_MFD) gMfdRange = std::max(0, gMfdRange - 1); break;   // S / X: map scale (0x1ebb9)
+    case 0x2D: if (curMode() == VM_MFD) gMfdRange = std::min(3, gMfdRange + 1); break;
+    case 0x17: gInvert = !gInvert; W.say(gInvert ? "Inverted elevator control" : "Normal elevator control", 1.5f); break;   // I (own)
+  }
+}
+
+// An action from a binding: a joystick / game controller button, or a key bound to an action without an original key.
+void bindAction(int a) {
+  using namespace inp;
+  if (gApp != APP_FLIGHT || a < 0 || a >= N_ACT) return;
+  if (gPaused && a != PAUSE && a != END_MISSION) return;
+  if (ACT[a].orig) { flightKey(ACT[a].orig & 0xFF, (ACT[a].orig & 0x100) != 0, false, false, false); return; }
+  switch (a) {
+    case TGT_AIR_PREV: flightKey(0x0F, false, true, false, false); break;   // Shift+Tab
+    case THR_UP: W.throttleStep(1); break;
+    case THR_DOWN: W.throttleStep(-1); break;
+    case VIEW_TOGGLE: selectView(gSlot == 1 ? 2 : 1); break;
+    case END_MISSION: if (gDirect) gRunning = false; else gWantEnd = true; break;   // like Esc
+    case EJECT: flightKey(0x24, false, false, true, false); break;           // Ctrl+J
+  }
+}
+
 LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
     case WM_SIZE: gW = LOWORD(lp); gH = HIWORD(lp); return 0;
@@ -1650,71 +1686,16 @@ LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       bool ext = (lp >> 24) & 1;
       bool shift = GetKeyState(VK_SHIFT) & 0x8000, ctrl = GetKeyState(VK_CONTROL) & 0x8000, alt = GetKeyState(VK_MENU) & 0x8000;
       if (wp == VK_ESCAPE || (ext && sc == 0x4F)) { if (gDirect) gRunning = false; else gWantEnd = true; return 0; }   // end of mission
-      if (alt && sc == 0x11) { gOrbYaw = gOrbPitch = gOrbYawV = gOrbPitchV = 0; return 0; }   // Alt+W: view back to default (0x53626)
-      if (ctrl && !alt) {                              // wingman commands (0x283e5: Ctrl+C/E/P/F/M)
-        if (sc == 0x19) W.wingCommand(1);              // Ctrl+P: patrol route
-        if (sc == 0x21) W.wingCommand(2);              // Ctrl+F: formation
-        if (sc == 0x12) W.wingCommand(3);              // Ctrl+E: attack
-        if (sc == 0x32) W.wingCommand(4);              // Ctrl+M: the player's target
-        if (sc == 0x2E) W.wingCommand(5);              // Ctrl+C: cover
-        if (sc == 0x24) W.eject();                     // Ctrl+J: eject (0x283e5 -> 0x17 -> 0xe310)
-        return 0;
+      // bindings (f22input.ini): the key may do another original key's job, or an action without an original key.
+      // Ctrl / Alt combinations (wingman commands, eject) stay on the physical keys.
+      int K = sc | (ext ? 0x100 : 0);
+      if (!ctrl && !alt) {
+        int act = -1;
+        K = gInput.fromPhys(K, &act);
+        if (K < 0) { bindAction(act); return 0; }
+        if (K == 0) return 0;
       }
-      if (alt) return 0;
-      if (sc >= 0x3B && sc <= 0x42) { selectView(sc - 0x3B); return 0; }        // F1..F8 (0x2998c)
-      if (!ext && (sc == 0x33 || sc == 0x34)) {                                  // , . : HUD brightness (addition)
-        gHud.brightness = std::clamp(gHud.brightness + (sc == 0x34 ? 0.2f : -0.2f), 0.2f, 1.0f);
-        W.say("HUD BRIGHTNESS " + std::to_string(int(gHud.brightness * 100 + 0.5f)) + "%", 1.5f);
-        return 0;
-      }
-      if (sc == 0x43 || sc == 0x44 || sc == 0x57 || sc == 0x58) {                // F9..F12: time acceleration (0x53f49)
-        static const int TS[4] = {1, 2, 4, 6};
-        gTimeScale = TS[sc == 0x43 ? 0 : sc == 0x44 ? 1 : sc == 0x57 ? 2 : 3];
-        W.say(std::to_string(gTimeScale) + "X TIME COMPRESSION", 2);
-        return 0;
-      }
-      if (ext) return 0;
-      switch (sc) {                                    // 0x283e5 command table, 0x27b86 executors
-        case 0x02: W.selectWeapon(2); break;           // 1: AMRAAM
-        case 0x03: W.selectWeapon(1); break;           // 2: SIDEWINDER
-        case 0x04: W.selectWeapon(0); break;           // 3: cannon
-        case 0x05: W.selectWeapon(3); break;           // 4: JDAM
-        case 0x06: W.throttleKey(0); break;            // 5..0, -: 0, 60, 70 ... 110 % (0x27519–0x275aa)
-        case 0x07: W.throttleKey(60); break;
-        case 0x08: W.throttleKey(70); break;
-        case 0x09: W.throttleKey(80); break;
-        case 0x0A: W.throttleKey(90); break;
-        case 0x0B: W.throttleKey(100); break;
-        case 0x0C: W.throttleKey(110); break;
-        case 0x11: W.cycleWeapon(); break;             // W
-        case 0x0F: W.cycleTargets(true, shift ? -1 : 1); break;   // Tab / Shift+Tab: air target
-        case 0x28: W.nearestTarget(true); break;       // ': nearest air target
-        case 0x1A: W.cycleTargets(false, -1); break;   // [ ]: ground target
-        case 0x1B: W.cycleTargets(false, 1); break;
-        case 0x1C:                                     // Enter: ground target; restart after a crash
-          if (W.crashed) { W.restart(); gFx.reset(); applyRadii(); snapshot(); gCamInit = false; selectView(1, false); }
-          else W.nearestTarget(false);
-          break;
-        case 0x22: W.toggleGear(); break;              // G
-        case 0x21: W.toggleFlaps(); break;             // F
-        case 0x2E: W.countermeasures(); break;         // C
-        case 0x13: W.toggleRadar(); break;             // R
-        case 0x1E: W.toggleAutopilot(2); break;        // A: AUTOPILOT
-        case 0x26: W.toggleAutopilot(1); break;        // L: AUTOLEVEL
-        case 0x23: W.homeWaypoint(); break;            // H: home
-        case 0x31: W.nextWaypoint(); break;            // N: next waypoint
-        case 0x19: gPaused = !gPaused; break;          // P
-        case 0x32: gGoals = !gGoals; break;            // M: mission goals (0x5372e)
-        case 0x47: selectView(8); break;               // numeric 7, 9, 4, 5, 6, 2: MFD pages
-        case 0x49: selectView(9); break;
-        case 0x4B: selectView(10); break;
-        case 0x4C: selectView(11); break;
-        case 0x4D: selectView(12); break;
-        case 0x50: selectView(13); break;
-        case 0x1F: if (curMode() == VM_MFD) gMfdRange = std::max(0, gMfdRange - 1); break;   // S / X: map scale (0x1ebb9)
-        case 0x2D: if (curMode() == VM_MFD) gMfdRange = std::min(3, gMfdRange + 1); break;
-        case 0x17: gInvert = !gInvert; W.say(gInvert ? "Inverted elevator control" : "Normal elevator control", 1.5f); break;   // I (own)
-      }
+      flightKey(K & 0xFF, (K & 0x100) != 0, shift, ctrl, alt);
       return 0;
     }
   }
@@ -2246,6 +2227,61 @@ bool runMenuTest(HDC dc) {
 
 }  // namespace
 
+std::wstring gInputPath;
+bool gInputTest = false;
+
+// --inputtest: bindings (defaults, remap, save / load) without devices; result in inputtest.txt
+bool runInputTest() {
+  using namespace inp;
+  FILE* t = std::fopen((exeDir() + "\\inputtest.txt").c_str(), "w");
+  if (!t) return false;
+  int fails = 0;
+  auto ok = [&](bool c, const char* what) { std::fprintf(t, "%s %s\n", c ? "ok  " : "FAIL", what); if (!c) fails++; };
+  Config c;
+  c.defaults();
+  int act = -1;
+  ok(c.fromPhys(0x39, &act) == 0x39, "default: Space fires");
+  ok(c.fromPhys(0x148, &act) == 0x148, "default: Up arrow is the stick");
+  ok(c.fromPhys(0x24, &act) == 0x24, "unlisted key (J) keeps its function");
+  ok(c.b[FIRE].joy == 1 && c.b[BRAKE].joy == 7 && c.b[GEAR].joy == 5, "default joystick buttons (0x28304 order)");
+  ok(c.b[FIRE].pad == P_RT + 1 && c.b[WEAPON].pad == P_A + 1 && c.padAx[AX_PITCH].axis == 2 && c.padAx[AX_PITCH].inv, "default game controller layout");
+  c.b[FIRE].key = 0x21;   // F fires, Space does nothing, F's flaps job has no key
+  c.b[FLAPS].key = 0;
+  ok(c.fromPhys(0x21, &act) == 0x39, "remap: F does what Space did");
+  ok(c.fromPhys(0x39, &act) == 0, "remap: Space is free");
+  ok(c.physOf(0x39) == 0x21, "hold: the fire key is now F");
+  c.b[THR_UP].key = 0x4E;   // numpad +: an action without an original key
+  act = -1;
+  ok(c.fromPhys(0x4E, &act) == -1 && act == THR_UP, "direct action: numpad + steps the throttle");
+  c.joyAx[AX_ROLL] = {5, true};
+  c.padAx[AX_THROTTLE] = {6, false};
+  c.b[GEAR].joy = 34;
+  c.b[RADAR].pad = 0;
+  std::wstring tp = gInputPath + L".test";
+  ok(c.save(tp), "save");
+  Config d;
+  d.load(tp);
+  DeleteFileW(tp.c_str());
+  ok(d.b[FIRE].key == 0x21 && d.b[FLAPS].key == 0 && d.b[THR_UP].key == 0x4E, "load: keys");
+  ok(d.joyAx[AX_ROLL].axis == 5 && d.joyAx[AX_ROLL].inv && d.padAx[AX_THROTTLE].axis == 6, "load: axes");
+  ok(d.b[GEAR].joy == 34 && d.b[RADAR].pad == 0 && d.b[WEAPON].pad == P_A + 1, "load: buttons");
+  Config e;
+  e.load(gInputPath + L".missing");
+  ok(e.b[FIRE].key == 0x39 && e.joyAx[AX_THROTTLE].axis == 3, "missing file: defaults");
+  std::fprintf(t, "vkToK(UP) %x vkToK(SPACE) %x kToVk(148) %x kToVk(151) %x kToVk(39) %x\n", vkToK(VK_UP), vkToK(VK_SPACE), kToVk(0x148), kToVk(0x151), kToVk(0x39));
+  ok(vkToK(VK_UP) == 0x148 && vkToK(VK_SPACE) == 0x39 && kToVk(0x148) == VK_UP && kToVk(0x151) == VK_NEXT, "virtual key <-> scan code");
+  std::fprintf(t, "keys: %ls / %ls / %ls\n", keyName(0x39).c_str(), keyName(0x148).c_str(), keyName(0x3B).c_str());
+  std::fprintf(t, "f22input.ini: %s; fire = %ls / %ls / %ls, flaps = %ls\n",
+               GetFileAttributesW(gInputPath.c_str()) != INVALID_FILE_ATTRIBUTES ? "found" : "none (defaults)",
+               keyName(gInput.b[FIRE].key).c_str(), joyName(gInput.b[FIRE].joy).c_str(), padName(gInput.b[FIRE].pad).c_str(),
+               gInput.b[FLAPS].key ? keyName(gInput.b[FLAPS].key).c_str() : L"(no key)");
+  std::fprintf(t, "joystick: %s%s; XInput controller: %s\n", gJoy.present ? "present" : "none",
+               gJoy.skippedXInput ? " (an XInput controller was skipped)" : "", gPad.present ? "connected" : "none");
+  std::fprintf(t, "%s\n", fails ? "FAILED" : "all passed");
+  std::fclose(t);
+  return fails == 0;
+}
+
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   std::string resPath, exePath;
   bool exeTest = false;
@@ -2254,6 +2290,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     if (a == "--res" && i + 1 < __argc) resPath = __argv[++i];
     else if (a == "--exe" && i + 1 < __argc) exePath = __argv[++i];
     else if (a == "--exetest") exeTest = true;
+    else if (a == "--inputtest") gInputTest = true;
     else if (a == "--size" && i + 1 < __argc) {         // window size, e.g. --size 1920x1080 (the launcher passes it)
       int w = 0, h = 0;
       if (std::sscanf(__argv[++i], "%dx%d", &w, &h) == 2 && w >= 640 && h >= 400 && w <= 7680 && h <= 4320) { gW = w; gH = h; }
@@ -2282,18 +2319,30 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     else if (a == "--soundtest") { gSoundTest = true; gAutotest = true; gDirect = true; }
     else { gMission = upper(a); gDirect = true; }
   }
-  gJoy.init();
+  {
+    wchar_t mp[MAX_PATH];
+    GetModuleFileNameW(nullptr, mp, MAX_PATH);
+    std::wstring d = mp;
+    gInputPath = d.substr(0, d.find_last_of(L"\\/")) + L"\\f22input.ini";
+  }
+  gInput.load(gInputPath);
+  gJoy.init(gInput.joyIgnoreXInput != 0);
   gPad.init();
+  if (gInputTest) return runInputTest() ? 0 : 1;
   if (gJoyTest) {                                       // joystick test: detection and 5 s sampling into joytest.txt
     FILE* t = std::fopen((exeDir() + "\\joytest.txt").c_str(), "w");
     if (t) {
-      std::fprintf(t, "XInput vezérlő: %s\n", gPad.present ? "van" : "nincs");
-      if (!gJoy.present) std::fprintf(t, "nincs joystick\n");
+      std::fprintf(t, "XInput controller: %s\n", gPad.present ? "connected" : "none");
+      if (gJoy.skippedXInput) std::fprintf(t, "a winmm joystick was skipped: it is an XInput controller (read through XInput)\n");
+      if (!gJoy.present) std::fprintf(t, "no joystick\n");
       else {
-        std::fprintf(t, "joystick: %s, gombok %d, Z %d, R %d, POV %d\n", gJoy.name, gJoy.nbtn, gJoy.hasZ, gJoy.hasR, gJoy.hasPov);
+        std::fprintf(t, "joystick %d: %ls, buttons %d, axes", gJoy.id, gJoy.name.c_str(), gJoy.nbtn);
+        for (int a = 1; a < inp::N_JOYAX; a++) if (gJoy.has[a]) std::fprintf(t, " %s", inp::JOY_AX_NAME[a]);
+        std::fprintf(t, "\n");
         for (int i = 0; i < 50; i++) {
           gJoy.poll();
-          std::fprintf(t, "x %+.2f y %+.2f z %.2f r %+.2f gombok %08lx\n", gJoy.x, gJoy.y, gJoy.z, gJoy.r, gJoy.btn);
+          for (int a = 1; a < inp::N_JOYAX; a++) if (gJoy.has[a]) std::fprintf(t, "%s %+.2f  ", inp::JOY_AX_NAME[a], gJoy.ax[a]);
+          std::fprintf(t, "buttons %08lx pov %d\n", gJoy.btn, gJoy.pov);
           std::fflush(t);
           Sleep(100);
         }
@@ -2733,45 +2782,27 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
       SwapBuffers(dc);
       continue;
     }
-    if (gApp == APP_FLIGHT && gJoy.present && !gAutotest) {   // joystick: buttons and throttle axis
-      gJoy.poll();
-      if (GetForegroundWindow() == gWnd && !gPaused && !W.crashed) {
-        if (gJoy.pressed(1)) W.cycleWeapon();
-        if (gJoy.pressed(2)) W.cycleTargets(true, 1);
-        if (gJoy.pressed(3)) W.countermeasures();
-        if (gJoy.pressed(4)) W.toggleGear();
-        if (gJoy.pressed(5)) W.toggleFlaps();
-        if (gJoy.pressed(7)) W.toggleRadar();
-        if (gJoy.pressed(8)) selectView(gSlot == 1 ? 2 : 1);
-        if (gJoy.hasZ) {                                // the 3rd axis is the throttle (0x614f8): only on change, so the keys work too
-          float v = 1.0f - gJoy.z;                      // pushed forward = high thrust
-          int pct = v < 0.04f ? 0 : v < 0.5f ? 60 + int(v / 0.5f * 40) : v < 0.96f ? 100 : 110;
-          if (pct != gJoy.lastThr) { if (gJoy.lastThr >= 0) W.throttleKey(pct); gJoy.lastThr = pct; }
+    if (gApp == APP_FLIGHT && !gAutotest) {             // joystick / game controller: bound buttons and throttle axes
+      using namespace inp;
+      if (gJoy.present) gJoy.poll();
+      if (gPad.available()) gPad.poll();
+      if (GetForegroundWindow() == gWnd && gMenu.settings.joy) {
+        bool useJ = gJoy.present && gInput.joyOn, useP = gPad.present && gInput.padOn;
+        for (int a = 0; a < N_ACT; a++) {
+          if (ACT[a].kind == HOLD) continue;
+          int jb = useJ ? gInput.b[a].joy : 0, pb = useP ? gInput.b[a].pad : 0;
+          bool pr = (jb && gJoy.pressed(jb)) || (pb && gPad.pressed(pb));
+          bool dn = (jb && gJoy.down(jb)) || (pb && gPad.down(pb));
+          if (pr) { gRepeat[a] = 0; bindAction(a); }
+          else if (dn && ACT[a].kind == REPEAT && ++gRepeat[a] >= 20) { gRepeat[a] = 0; bindAction(a); }
         }
-      }
-    }
-    if (gApp == APP_FLIGHT && !gAutotest && gPad.getState) {   // game controller buttons
-      gPad.poll();
-      if (gPad.present && GetForegroundWindow() == gWnd && !W.crashed) {
-        if (gPad.pressed(Pad::START)) gPaused = !gPaused;
-        if (!gPaused) {
-          if (gPad.pressed(Pad::A)) W.cycleWeapon();
-          if (gPad.pressed(Pad::B)) W.countermeasures();
-          if (gPad.pressed(Pad::X)) W.cycleTargets(true, 1);
-          if (gPad.pressed(Pad::Y)) selectView(gSlot == 1 ? 2 : 1);
-          if (gPad.pressed(Pad::LB)) W.toggleGear();
-          if (gPad.pressed(Pad::RB)) W.toggleFlaps();
-          if (gPad.pressed(Pad::LEFT)) W.cycleTargets(true, -1);
-          if (gPad.pressed(Pad::RIGHT)) W.toggleRadar();
-          if (gPad.pressed(Pad::RS)) W.nearestTarget(true);
-          if (gPad.pressed(Pad::LS)) W.toggleAutopilot(1);
-          // d-pad up / down: throttle by one step (R / Z); repeats while held
-          bool ud = gPad.down(Pad::UP) || gPad.down(Pad::DOWN);
-          if (gPad.pressed(Pad::UP)) { W.throttleStep(1); gPadRepeat = 0; }
-          else if (gPad.pressed(Pad::DOWN)) { W.throttleStep(-1); gPadRepeat = 0; }
-          else if (ud && ++gPadRepeat >= 20) { W.throttleStep(gPad.down(Pad::UP) ? 1 : -1); gPadRepeat = 0; }
-          if (gPad.pressed(Pad::BACK)) gWantEnd = true;
-        }
+        auto thr = [](float v, int& last) {            // pulled back = 0 %, forward = 110 % (the original's 0x614f8 steps)
+          float f = (v + 1) / 2;
+          int pct = f < 0.04f ? 0 : f < 0.5f ? 60 + int(f / 0.5f * 40) : f < 0.96f ? 100 : 110;
+          if (pct != last) { if (last >= 0 && !gPaused) W.throttleKey(pct); last = pct; }
+        };
+        if (useJ && gInput.joyAx[AX_THROTTLE].axis) thr(gJoy.axis(gInput.joyAx[AX_THROTTLE], 0), gJoyLastThr);
+        if (useP && gInput.padAx[AX_THROTTLE].axis) thr(gPad.axis(gInput.padAx[AX_THROTTLE], 0), gPadLastThr);
       }
     }
     if (gWantEnd) {                                      // end of mission -> debriefing

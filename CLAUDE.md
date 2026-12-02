@@ -25,6 +25,7 @@ Write reports, docs and code comments in English. The owner writes Hungarian in 
 | `F22.EXE` | the original program, decrypted in memory (`--exe <path>` overrides): tables for flight model, weapons, perf records, AI bytecode (0x374c0-0x37a40), key tables |
 | `F22_decrypted.bin` (or `extracted\F22_decrypted.bin`) | optional fallback: the same image dumped by `tools/f22unpack.py` |
 | `f22launcher.exe` / `f22launcher.ini` | the launcher (`src/launcher/`); it edits only the `opt` line of `f22native.sav` and its own ini |
+| `f22input.ini` | key / joystick / game controller bindings (`src/input.h`, written by the launcher's Controls window, `src/launcher/controls.cpp`) |
 | `video\*.KDV` | videos from the CD's RESOURCE.RES (`tools/f22videos.py`) |
 | `textures\*.png` | optional replaced textures (`--dumptex` creates them) |
 
@@ -41,7 +42,7 @@ use the Edit tool or write the patch script to a file.
 
 ## Tests (all must return rc=0; run from a copy of the game folder)
 `--autotest` (flight self-test: log + screenshots), `--menutest`, `--flowtest`, `--viewtest`, `--geartest`, `--fxtest`, `--wingtest`, `--ilstest`, `--soundtest`,
-`--createtest`, `--ejecttest`, `--exetest` (in-memory F22.EXE decryption == F22_decrypted.bin), `--aivmtest` (AI interpreter + ported routines), `--aiflight` (one aircraft driven only by the original scripts);
+`--createtest`, `--ejecttest`, `--exetest` (in-memory F22.EXE decryption == F22_decrypted.bin), `--inputtest` (bindings), `--shadowtest`, `--aivmtest` (AI interpreter + ported routines), `--aiflight` (one aircraft driven only by the original scripts);
 `--autotest --aivm` and `--wingtest --aivm` run the same with the original AI scripts. Logs: `autotest.txt`, `viewtest.txt`, `aivmtest.txt`, `aiflight.txt`.
 
 ## Reverse-engineering workflow
@@ -58,7 +59,10 @@ ground test = max of four corners (0x5271a) then interpolated height (0x52796); 
 - `aivm.cpp` – the original AI bytecode interpreter (0x36d17), `aiunit.cpp/.h` – the original unit record (`OUnit`, offsets in `of::`), `OHost` (all ported helper routines and instructions),
   `OGroups` (group / wing chains), `aibridge.cpp` – the experimental bridge that lets the VM drive the game's air AI and ground defences (`--aivm`). See `docs/AI_VM.md`.
 - `world.cpp` – terrain and model renderer, textures (HD upscaler, replaceable textures), `hud.cpp`, `menu.cpp` (original menu screens and widget tables), `audio.cpp` (own mixer on waveOut + MIDI),
-  `fx.cpp` (explosions, smoke, debris), `kdv.cpp` (video codec), `imgio.cpp` (PNG/BMP reader, PNG writer, own inflate).
+  `fx.cpp` (explosions, smoke, debris), `kdv.cpp` (video codec), `imgio.cpp` (PNG/BMP reader, PNG writer, own inflate),
+  `input.cpp` (bindings shared with the launcher: keyboard remap by scan code, winmm joystick without XInput duplicates, XInput controller).
+- Keyboard handling: `wndProc` applies the bindings (`Config::fromPhys`), then `flightKey` runs the original command table; `keyDown` reads
+  held keys through `Config::physOf`; joystick / controller buttons go through `bindAction`.
 
 ## Open items
 - Original VM-driven AI is experimental: it does not yet replace the native AI by default (the owner's comparison with the original game is missing).

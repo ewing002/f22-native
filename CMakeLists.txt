@@ -10,21 +10,21 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 add_executable(f22native WIN32
-  src/main.cpp src/world.cpp src/res.cpp src/hud.cpp src/gl.cpp src/sim.cpp src/ui.cpp src/menu.cpp src/audio.cpp src/fx.cpp src/kdv.cpp src/aivm.cpp src/aiunit.cpp src/aibridge.cpp src/imgio.cpp)
+  src/main.cpp src/world.cpp src/res.cpp src/hud.cpp src/gl.cpp src/sim.cpp src/ui.cpp src/menu.cpp src/audio.cpp src/fx.cpp src/kdv.cpp src/aivm.cpp src/aiunit.cpp src/aibridge.cpp src/imgio.cpp src/input.cpp)
 target_include_directories(f22native PRIVATE third_party)   # Khronos GL/glext.h, GL/wglext.h (MIT), KHR/khrplatform.h: MSVC's SDK lacks them
 target_compile_definitions(f22native PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(f22native PRIVATE opengl32 gdi32 user32 winmm)
 
 # The launcher (src/launcher/launcher.cpp): game folder, settings, texture export; starts f22native.exe
 if(MSVC)
-  add_executable(f22launcher WIN32 src/launcher/launcher.cpp src/launcher/launcher.manifest)
+  add_executable(f22launcher WIN32 src/launcher/launcher.cpp src/launcher/controls.cpp src/input.cpp src/launcher/launcher.manifest)
 else()
   enable_language(RC)
-  add_executable(f22launcher WIN32 src/launcher/launcher.cpp src/launcher/launcher_mingw.rc)
+  add_executable(f22launcher WIN32 src/launcher/launcher.cpp src/launcher/controls.cpp src/input.cpp src/launcher/launcher_mingw.rc)
   target_link_options(f22launcher PRIVATE -municode)   # wWinMain
 endif()
 target_compile_definitions(f22launcher PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
-target_link_libraries(f22launcher PRIVATE comctl32 shell32 ole32 user32 gdi32)
+target_link_libraries(f22launcher PRIVATE comctl32 shell32 ole32 user32 gdi32 winmm)
 
 foreach(t f22native f22launcher)
   if(MSVC)

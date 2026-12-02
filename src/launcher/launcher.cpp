@@ -6,7 +6,8 @@
 //    gEffects hdTex); every other line of that file (pilots, career, statistics) is kept as it is.
 //  - Launcher-only choices (game folder, window size, skip intro, original AI) go into f22launcher.ini and become
 //    command-line switches of f22native.exe (--res, --exe, --size, --nointro, --aivm).
-// No external libraries: user32, gdi32, comctl32, shell32, ole32.
+//  - "Controls..." (controls.cpp) edits the key / joystick / game controller bindings in f22input.ini (src/input.h).
+// No external libraries: user32, gdi32, comctl32, shell32, ole32, winmm.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -29,12 +30,14 @@
 #include <string>
 #include <vector>
 
+bool showControls(HWND owner, const std::wstring& iniPath, HFONT font, int dpi);   // controls.cpp
+
 namespace {
 
 enum Id {
   IdPlay = 100, IdExit, IdBrowse, IdAuto, IdHd, IdFull, IdIntro, IdAiVm, IdSize, IdSfx, IdMusic, IdSfxVal, IdMusicVal,
   IdExport, IdTexFolder, IdReadme, IdTitle, IdSub, IdGroupGame, IdGroupSet, IdGroupTex, IdFolder, IdStatus, IdSizeLabel,
-  IdSfxLabel, IdMusicLabel, IdTexHint
+  IdSfxLabel, IdMusicLabel, IdTexHint, IdControls
 };
 
 struct Opt { int sfx = 100, music = 80, texDist = 100, skyHigh = 1, joy = 1, full = 0, gfx = 1, hd = 0; };
@@ -134,6 +137,7 @@ void layout() {
   place(IdAiVm, 240, 222, 216, 20);
   place(IdSizeLabel, 22, 254, 110, 20);
   place(IdSize, 140, 250, 150, 200);
+  place(IdControls, 300, 249, 150, 26);
   place(IdSfxLabel, 22, 290, 110, 20);
   place(IdSfx, 136, 286, 270, 28);
   place(IdSfxVal, 410, 290, 44, 20);
@@ -312,6 +316,7 @@ void build() {
   add(IdAiVm, L"BUTTON", L"Original AI scripts (experimental)", BS_AUTOCHECKBOX | WS_TABSTOP);
   add(IdSizeLabel, L"STATIC", L"Window size:", SS_LEFT);
   HWND cb = add(IdSize, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP);
+  add(IdControls, L"BUTTON", L"Controls...", BS_PUSHBUTTON | WS_TABSTOP);
   for (int i = 0; i < NSIZES; i++) SendMessageW(cb, CB_ADDSTRING, 0, LPARAM(SIZES[i]));
   add(IdSfxLabel, L"STATIC", L"Sound effects:", SS_LEFT);
   add(IdSfx, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP);
@@ -338,6 +343,7 @@ void command(int id) {
     case IdBrowse: browse(); break;
     case IdAuto: gGameDirManual = false; gGameDir = findGameDir(); iniSet(L"gamedir", L""); refreshStatus(); break;
     case IdExport: exportTextures(); break;
+    case IdControls: showControls(gWnd, gHere + L"f22input.ini", gFont, gDpi); break;
     case IdTexFolder:
       CreateDirectoryW((gHere + L"textures").c_str(), nullptr);
       ShellExecuteW(gWnd, L"open", (gHere + L"textures").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -381,7 +387,7 @@ HFONT font(int pt, int weight) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  INITCOMMONCONTROLSEX icc = {sizeof icc, ICC_BAR_CLASSES | ICC_STANDARD_CLASSES};
+  INITCOMMONCONTROLSEX icc = {sizeof icc, ICC_BAR_CLASSES | ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES};
   InitCommonControlsEx(&icc);
   wchar_t p[MAX_PATH];
   GetModuleFileNameW(nullptr, p, MAX_PATH);

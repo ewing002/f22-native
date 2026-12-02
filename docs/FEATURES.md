@@ -126,8 +126,22 @@ label. On a Hungarian keyboard: thrust 100 % = ö, 110 % = ü (the position of t
 | S / X (in MFD view) | map scale 10 / 20 / 40 / 80 nautical miles |
 | P | pause |
 | I | inverted elevator (our own addition) |
-| joystick | X / Y axis: stick; 3rd axis (if present): thrust; 4th axis: rudder. Buttons (from 0): 0 fire, 1 weapon switch, 2 next air target, 3 countermeasures, 4 landing gear, 5 flaps, 6 brake, 7 radar, 8 cockpit / external view. The keyboard works in parallel |
-| game controller (XInput, Xbox) | left stick: stick (forward = nose down); right stick X: rudder; RT: fire; LT: brake; A weapon switch, B countermeasures, X / D-pad left: next / previous air target, Y cockpit / external view, LB landing gear, RB flaps, D-pad up / down: thrust (repeats when held), right: radar, right stick click: nearest target, left stick click: AUTO LEVELING, Start: pause, Back: end of mission |
+| joystick (default) | X / Y axis: stick; 3rd axis (if present): thrust; 4th axis: rudder. Buttons: 1 fire, 2 weapon switch, 3 next air target, 4 countermeasures, 5 landing gear, 6 flaps, 7 brake, 8 radar, 9 cockpit / external view. The keyboard works in parallel |
+| game controller (XInput, Xbox; default) | left stick: stick (forward = nose down); right stick X: rudder; RT: fire; LT: brake; A weapon switch, B countermeasures, X / D-pad left: next / previous air target, Y cockpit / external view, LB landing gear, RB flaps, D-pad up / down: thrust (repeats when held), right: radar, right stick click: nearest target, left stick click: AUTO LEVELING, Start: pause, Back: end of mission |
+
+### Rebinding keys, joystick and game controller (addition; launcher: Controls)
+- Every listed action (the flight controls, weapons, targets, gear, flaps, radar, autopilot, waypoints, throttle steps, views F1–F8,
+  pause, goals, eject, end of mission ...) can get a key, a joystick button (or POV direction) and a game controller button.
+  The axes (pitch, roll, rudder, throttle) can be chosen from the joystick's X Y Z R U V and the controller's LX LY RX RY LT RT RT-LT,
+  each can be inverted, and both devices have their own dead zone. The launcher's **Controls...** window sets them by pressing the
+  input; it shows the live value of every chosen axis. Stored in `f22input.ini` next to the program (`src/input.h`); without it the
+  defaults above apply.
+- A key bound to an action that has an original key works as a remap: it does exactly what the original key did, and the original
+  key becomes free. Ctrl / Alt combinations (wingman commands, eject) and Esc stay on their original keys.
+- An Xbox / XInput controller is read only through XInput. Windows also lists it as a winmm joystick; before, it was read both ways,
+  so every button did two different things and the triggers moved the throttle (issue #2). The check is Microsoft's documented
+  one (`IG_` in the device path, matched by vendor / product id); `ignore_xinput_controllers=0` in `f22input.ini` turns it off.
+- Test: `f22native.exe --inputtest` (inputtest.txt: defaults, remap, save / load, key codes).
 | Esc / End | end of mission, debriefing (with a direct launch Esc: exit) |
 
 ### Views (0x2998c table)
@@ -391,8 +405,9 @@ The HUD instruments – as in the original – are only visible in the F2 views.
   own side code (2) it used to fly without a leader, now it comes in the player's formation. The commands follow the meaning of the
   original's scripts (0x3796c, 0x37998, 0x379ac, 0x379c4, 0x379d0) with the states of the native AI
   (not with a bytecode interpreter); the target selection of "cover" (0x30825) is approximate.
-- Joystick (winmm): it uses the first detected device, with an 8 % dead zone; the button layout is our own (the original `JOYPORT.DRV` driver is DOS-based, its calibration menu is not there). I have not tried it with a real joystick. Test: `f22native.exe --joytest` (joytest.txt: detection and a 5 s sampling).
-- Game controller: XInput (loaded at run time from the system DLL), the first connected device; old DirectInput controllers (e.g. PlayStation) show up on the winmm joystick path if Windows handles them. Not tried by hand.
+- Joystick (winmm): it uses the first detected device that is not an XInput controller, with an 8 % dead zone by default; the default button layout is our own (the original `JOYPORT.DRV` driver is DOS-based, its calibration menu is not there), and everything can be rebound (see above). I have not tried it with a real joystick. Test: `f22native.exe --joytest` (joytest.txt: detection and a 5 s sampling).
+- Game controller: XInput (loaded at run time from the system DLL), the first connected device; old DirectInput controllers (e.g. PlayStation) show up on the winmm joystick path if Windows handles them, and can be set up there. Not tried by hand.
+- Shadows: flat projections of the units onto the ground plane under them (no shadows on other objects). They are drawn after the terrain and the runways but before every other model, so a building or aircraft in front of a shadow covers it (issue #1: drawn after the models, the shadows' depth bias let them show through buildings, more so from far away).
 - Sound: the position of the countermeasure release sound (FLARE.WAV) is estimated;
   the call sites of the OCV030 / OCV031 / OCV040 sounds are unknown, these do not play.
 - Time of day: the size of the sun / moon disc is estimated (the original SUN.PAK quad is scaled by the drawing routine); the size of the cloud texture
