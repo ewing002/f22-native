@@ -11,10 +11,14 @@
 // key did (so every command of the original keeps its exact behaviour); the original key then does nothing unless
 // it is bound to something else. Keys that no action lists keep their original function.
 #pragma once
+#ifdef __ANDROID__
+#include "../android/winshim.h"
+#else
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#endif
 
 #include <string>
 
@@ -106,7 +110,11 @@ struct Gamepad {
   int btn = 0, prev = 0;                  // bit = PadBtn
   void init();
   void poll();
+#ifdef __ANDROID__
+  bool available() const { return true; }
+#else
   bool available() const { return getState_ != nullptr; }
+#endif
   bool down(int code) const { return code > 0 && (btn >> (code - 1) & 1); }
   bool pressed(int code) const { return code > 0 && (btn >> (code - 1) & 1) && !(prev >> (code - 1) & 1); }
   int firstPressed() const;

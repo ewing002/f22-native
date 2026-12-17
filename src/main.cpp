@@ -19,7 +19,13 @@
 #include "audio.h"
 #include "fx.h"
 #include "gl.h"
+#ifdef __ANDROID__
+#include "../android/android_main.h"
+#include "../android/touchui.h"
+#include "../android/winshim.h"
+#else
 #include <mmsystem.h>
+#endif
 #include "hud.h"
 #include "kdv.h"
 #include "aivm.h"
@@ -651,6 +657,42 @@ void drawGEffect() {
   glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST);
 }
 
+#ifdef __ANDROID__
+// Touch controls (android/touchui.cpp) drawn into the HUD layer: buttons, the floating stick, the throttle slider.
+void drawTouchUi(int Wd, int Ht) {
+  touchLayout(Wd, Ht);
+  const uint32_t TXT = 0xFFFFFF, ON = 0xFFD84D;
+  int sc = std::max(2, Ht / 220), th = std::max(2, Ht / 200);
+  static const float DARK[4] = {0.02f, 0.06f, 0.04f, 0.55f}, DARKON[4] = {0.45f, 0.35f, 0.0f, 0.75f};
+  static const float RING[4] = {0.55f, 1.0f, 0.6f, 0.95f}, RINGON[4] = {1.0f, 0.85f, 0.3f, 1.0f};
+  for (auto& b : gTouch.btn) touchDisc(b.x, b.y, b.r, float(th), b.down ? DARKON : DARK, b.down ? RINGON : RING, Wd, Ht);
+  // stick: where the finger went down (or the resting place), and the knob
+  float sx = gTouch.stickOn ? gTouch.stickX0 : gTouch.stickHomeX, sy = gTouch.stickOn ? gTouch.stickY0 : gTouch.stickHomeY;
+  touchDisc(sx, sy, gTouch.stickR, float(th), DARK, gTouch.stickOn ? RING : DARK, Wd, Ht);
+  float kx = gTouch.stickOn ? gTouch.stickX : sx, ky = gTouch.stickOn ? gTouch.stickY : sy;
+  float dx = kx - sx, dy = ky - sy, l = std::sqrt(dx * dx + dy * dy);
+  if (l > gTouch.stickR) { kx = sx + dx / l * gTouch.stickR; ky = sy + dy / l * gTouch.stickR; }
+  touchDisc(kx, ky, gTouch.stickR * 0.3f, float(th), gTouch.stickOn ? DARKON : DARK, gTouch.stickOn ? RINGON : RING, Wd, Ht);
+  // throttle: a bar with the seven levels (0, 60 .. 100, 110 %)
+  static const char* LV[7] = {"0", "60", "70", "80", "90", "100", "110"};
+  int cur = std::clamp(int(gTouch.thr * 6 + 0.5f), 0, 6);
+  float bw = 0.045f * Ht;
+  for (int i = 0; i < 7; i++) {
+    float y = gTouch.thrY1 - (gTouch.thrY1 - gTouch.thrY0) * float(i) / 6.0f;
+    bool on = i == cur && (gTouch.thrOn || gTouch.thr > 0);
+    touchDisc(gTouch.thrX, y, bw, float(th), on ? DARKON : DARK, on ? RINGON : RING, Wd, Ht);
+    const char* t = LV[i];
+    gHud.ptext(gSmall, int(gTouch.thrX) - gHud.ptextW(gSmall, t, sc) / 2, int(y) - gSmall.h * sc / 2, t, on ? ON : TXT, sc);
+  }
+  int bs = sc;                                                     // one text size for all labels: the one that fits every circle
+  for (auto& b : gTouch.btn) while (bs > 1 && gHud.ptextW(gSmall, b.label, bs) > int(b.r * 1.7f)) bs--;
+  for (auto& b : gTouch.btn) {
+    int tw = gHud.ptextW(gSmall, b.label, bs);
+    gHud.ptext(gSmall, int(b.x) - tw / 2, int(b.y) - gSmall.h * bs / 2, b.label, b.down ? ON : TXT, bs);
+  }
+}
+#endif
+
 void drawHud(int Wd, int Ht) {
   gHud.begin(Wd, Ht);
   const float S = Ht / 240.0f, F = 256 * S, OX = Wd / 2.0f - 160 * S;
@@ -958,9 +1000,12 @@ void drawHud(int Wd, int Ht) {
   // messages (0x365eb): at most 3 lines, y = 213 + 8i, cyan
   std::vector<std::string> ms;
   for (auto& m : W.msgs) if (m.until > W.now) ms.push_back(hudAscii(m.text));
-  if (gPaused) ms.push_back("SZUNET (P)");
+  if (gPaused) ms.push_back("PAUSED (P)");
   size_t first = ms.size() > 3 ? ms.size() - 3 : 0;
   for (size_t i = first; i < ms.size(); i++) TC(160, 213 + 8.0f * float(i - first), ms[i], CYAN);
+#ifdef __ANDROID__
+  if (gApp == APP_FLIGHT) drawTouchUi(Wd, Ht);
+#endif
   gHud.present();
 }
 
@@ -1720,6 +1765,9 @@ void playVideos(HDC dc, const std::vector<std::string>& v, bool skipAll = true) 
 // ---------------------------------------------------------------- window
 // Alt+Enter: full-screen toggle (addition; not in the original). Borderless window stretched to the monitor size.
 bool gFullscreen = false;
+#ifdef __ANDROID__
+void toggleFullscreen(HWND) {}   // always full screen
+#else
 WINDOWPLACEMENT gPrevPlace = {sizeof(WINDOWPLACEMENT)};
 void toggleFullscreen(HWND h) {
   DWORD style = GetWindowLongW(h, GWL_STYLE);
@@ -1737,6 +1785,7 @@ void toggleFullscreen(HWND h) {
     gFullscreen = false;
   }
 }
+#endif
 
 // A flight key by its original scan code (0x27c0a: scan code; Shift / Ctrl / Alt), after the bindings were applied.
 void flightKey(int sc, bool ext, bool shift, bool ctrl, bool alt) {
@@ -1889,6 +1938,9 @@ bool findRes(const std::string& given, std::string& out) {
   return false;
 }
 
+#ifdef __ANDROID__
+void saveBMP(const std::string&, int, int) {}   // (the self-tests' screenshots: not on Android; adb screencap does it)
+#else
 void saveBMP(const std::string& path, int Wd, int Ht) {
   std::vector<uint8_t> px(size_t(Wd) * Ht * 4);
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -1902,6 +1954,7 @@ void saveBMP(const std::string& path, int Wd, int Ht) {
   std::fwrite(&fh, sizeof fh, 1, f); std::fwrite(&ih, sizeof ih, 1, f); std::fwrite(px.data(), 1, px.size(), f);
   std::fclose(f);
 }
+#endif
 
 // Self-test: take-off with the original flight model, gear retraction, cockpit, lock and fire, landing.
 struct AutoTest {
@@ -2411,6 +2464,10 @@ bool runMenuTest(HDC dc) {
 
 }  // namespace
 
+#ifdef __ANDROID__
+void androidAction(int act) { if (gApp == APP_FLIGHT) bindAction(act); }
+#endif
+
 std::wstring gInputPath;
 bool gInputTest = false;
 bool gAiSoak = false;
@@ -2467,7 +2524,12 @@ bool runInputTest() {
   return fails == 0;
 }
 
+#ifdef __ANDROID__
+int gameMain() {
+  HINSTANCE inst = nullptr; (void)inst;
+#else
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
+#endif
   std::string resPath, exePath;
   bool exeTest = false;
   for (int i = 1; i < __argc; i++) {
@@ -2586,6 +2648,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     return 1;
   }
 
+#ifdef __ANDROID__
+  gWnd = reinterpret_cast<HWND>(1);                      // the one "window": the NativeActivity surface (android_main.cpp, EGL context already current)
+  HDC dc = reinterpret_cast<HDC>(1);
+  androidRegisterWndProc(wndProc);
+  gW = androidWidth(); gH = androidHeight();
+  gAutotest = false;
+#else
   WNDCLASSW wc = {};
   wc.style = CS_OWNDC; wc.lpfnWndProc = wndProc; wc.hInstance = inst;
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.lpszClassName = L"F22Native";
@@ -2610,6 +2679,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   if (!loadGL()) { MessageBoxW(gWnd, L"Missing OpenGL functions.", L"F-22", MB_ICONERROR); return 1; }
   if (auto swap = reinterpret_cast<PFNWGLSWAPINTERVALEXTPROC>(wglGetProcAddress("wglSwapIntervalEXT"))) swap(1);
 
+#endif
   gR.init();
   gR.initSky(gRes);
   gHud.init();
@@ -2996,6 +3066,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
       if (gApp == APP_FLIGHT && gFlowFrame % 120 == 100) { saveBMP(exeDir() + "\\flow_" + gMission + ".bmp", gW, gH); gWantEnd = true; }
     }
     applySettings();
+#ifdef __ANDROID__
+    touchSetMode(gApp == APP_FLIGHT ? 1 : 0);
+#endif
     if (gApp == APP_MENU) {
       int mx = -1, my = -1;
       if (!gScreen->toScreen(gMouseX, gMouseY, gW, gH, mx, my)) mx = my = -1;

@@ -4,6 +4,13 @@
 #include <cstring>
 #include <fstream>
 
+#ifdef __ANDROID__
+#include "../android/winshim.h"
+#define F22_PATH(p) androidFixPath(p)
+#else
+#define F22_PATH(p) (p)
+#endif
+
 std::string upper(std::string s) {
   for (char& c : s) c = char(toupper(uint8_t(c)));
   return s;
@@ -13,7 +20,7 @@ std::string upper(std::string s) {
 // name[12] (XOR with repeating key 0xAD 0xDE 0xED 0xAC), u32 offset, u32 size.
 // The data starts at offset+20.
 bool Res::open(const std::string& path) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(F22_PATH(path), std::ios::binary);
   if (!f) return false;
   data_.assign(std::istreambuf_iterator<char>(f), {});
   if (data_.size() < 16 || std::memcmp(data_.data(), "RESOURCE2xxx", 12) != 0) return false;

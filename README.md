@@ -111,6 +111,8 @@ cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++ && cmake --build build
 The build makes `f22native.exe` (the game) and `f22launcher.exe` (the launcher). The MSVC build links the C runtime statically, so neither needs a redistributable. GitHub Actions builds the exe on every push and attaches
 a zip to releases made from a tag like `v1.0`.
 
+**Android:** an experimental native build with touch controls lives in `android/` (see `android/README.md`).
+
 ## Repository layout
 - `src/` – the program (`sim.cpp` simulation and the in-memory `F22.EXE` decryption, `world.cpp` renderer and models, `menu.cpp` original menus, `hud.cpp`, `audio.cpp`, `fx.cpp`, `kdv.cpp` video,
   `aivm.cpp` / `aiunit.cpp` / `aibridge.cpp` original AI bytecode interpreter and its host, `imgio.cpp` PNG/BMP I/O, `input.cpp` key / joystick /

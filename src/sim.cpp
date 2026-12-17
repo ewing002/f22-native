@@ -8,6 +8,13 @@
 #include <cstring>
 #include <fstream>
 
+#ifdef __ANDROID__
+#include "../android/winshim.h"
+#define F22_PATH(p) androidFixPath(p)
+#else
+#define F22_PATH(p) (p)
+#endif
+
 namespace sim {
 
 double dot(D3 a, D3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -38,7 +45,7 @@ static const double DEG = PI / 180;
 
 // ------------------------------------------------------------------ Exe
 bool Exe::load(const std::string& path) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(F22_PATH(path), std::ios::binary);
   if (!f) return false;
   d.assign(std::istreambuf_iterator<char>(f), {});
   return d.size() > 0x8a000 && std::memcmp(&d[0x50f18], "bin01.bin", 9) == 0;
@@ -49,7 +56,7 @@ bool Exe::load(const std::string& path) {
 // game (0x8A7B1 -> 0x5BE2C). This repeats those passes, so the result is the same 2 MiB flat image that
 // tools/f22unpack.py dumps (identical byte for byte, including the stub's self-patches and its return address).
 bool Exe::loadGameExe(const std::string& path) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(F22_PATH(path), std::ios::binary);
   if (!f) return false;
   std::vector<uint8_t> raw((std::istreambuf_iterator<char>(f)), {});
   const size_t IMG = 0xC8ED, END = 0x8A9A6, SIZE = 0x200000;

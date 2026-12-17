@@ -7,6 +7,7 @@
 
 #include "ui.h"
 
+#ifndef __ANDROID__
 static std::wstring widen(const std::string& s) {
   int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), nullptr, 0);
   std::wstring w(n, L'\0');
@@ -14,8 +15,12 @@ static std::wstring widen(const std::string& s) {
   return w;
 }
 
+#endif
+
 void Hud::init() {
+#ifndef __ANDROID__
   dc_ = CreateCompatibleDC(nullptr);
+#endif
   glGenTextures(1, &tex_);
   glBindTexture(GL_TEXTURE_2D, tex_);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -38,6 +43,7 @@ void Hud::init() {
   glGenVertexArrays(1, &vao_);
 }
 
+#ifndef __ANDROID__
 HFONT Hud::font(int size) {
   if (size < 8) size = 8;
   if (size > 63) size = 63;
@@ -47,7 +53,15 @@ HFONT Hud::font(int size) {
   return fonts_[size];
 }
 
+#endif
+
 void Hud::begin(int w, int h) {
+#ifdef __ANDROID__
+  if (w != w_ || h != h_ || !bmp_) { buf_.assign(size_t(w) * h, 0); bits_ = buf_.data(); w_ = w; h_ = h; bmp_ = true; }
+  std::fill(buf_.begin(), buf_.end(), 0u);
+  noClip();
+  return;
+#else
   if (w != w_ || h != h_ || !bmp_) {
     if (bmp_) DeleteObject(bmp_);
     BITMAPINFO bi = {};
@@ -64,8 +78,10 @@ void Hud::begin(int w, int h) {
   std::memset(bits_, 0, size_t(w_) * h_ * 4);
   noClip();
   SetBkMode(dc_, TRANSPARENT);
+#endif
 }
 
+#ifndef __ANDROID__
 void Hud::text(int x, int y, const std::string& s, COLORREF c, int size, int align) {
   SelectObject(dc_, font(size));
   SetTextColor(dc_, c);
@@ -130,8 +146,12 @@ void Hud::horizon(int cx, int cy, int r, float roll, float pitch) {
   line(cx + 8, cy, cx + 22, cy, RGB(255, 210, 77));
 }
 
+#endif
+
 void Hud::present() {
+#ifndef __ANDROID__
   GdiFlush();
+#endif
   glBindTexture(GL_TEXTURE_2D, tex_);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w_, h_, 0, GL_RGBA, GL_UNSIGNED_BYTE, bits_);

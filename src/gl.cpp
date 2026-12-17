@@ -2,6 +2,18 @@
 #include <cstdio>
 #include <string>
 
+#ifdef __ANDROID__
+bool loadGL() { return true; }
+// GLSL ES 3.00: the desktop shaders are the same apart from the version line and the default precisions
+static std::string toEs(const char* src) {
+  std::string s = src;
+  const std::string v = "#version 330 core";
+  size_t p = s.find(v);
+  if (p == std::string::npos) return s;
+  s.replace(p, v.size(), "#version 300 es\nprecision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DArray; precision highp usampler2D;");
+  return s;
+}
+#else
 #define F22_DEF(t, n) t n = nullptr;
 F22_GL_FUNCS(F22_DEF)
 #undef F22_DEF
@@ -15,9 +27,14 @@ bool loadGL() {
 #undef F22_LOAD
   return ok;
 }
+#endif
 
 static GLuint compile(GLenum type, const char* src) {
   GLuint s = glCreateShader(type);
+#ifdef __ANDROID__
+  std::string es = toEs(src);
+  src = es.c_str();
+#endif
   glShaderSource(s, 1, &src, nullptr);
   glCompileShader(s);
   GLint ok = 0;

@@ -1,15 +1,35 @@
 #include "audio.h"
 
+#ifdef __ANDROID__
+#include <aaudio/AAudio.h>
+
+#include <mutex>
+#include <thread>
+
+#include "../android/winshim.h"
+#else
 #include <windows.h>
 #include <mmsystem.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 
+#ifdef __ANDROID__
+// Android: the same mixer, output through AAudio (blocking writes from the mixer thread). No MIDI synthesizer on
+// Android: the music is left out.
 namespace {
-constexpr int RATE = 44100, FRAMES = 882, NBUF = 4;   // 20 ms-os pufferek
+constexpr int RATE = 44100, FRAMES = 882, NBUF = 1;
+int16_t gBuf[NBUF][FRAMES * 2];
+std::mutex gMtx;
+std::thread gMixThread;
+struct Lock { std::lock_guard<std::mutex> g{gMtx}; };
+}  // namespace
+#else
+namespace {
+constexpr int RATE = 44100, FRAMES = 882, NBUF = 4;   // 20 ms buffers
 WAVEHDR gHdr[NBUF];
 int16_t gBuf[NBUF][FRAMES * 2];
 CRITICAL_SECTION gCs;
@@ -17,7 +37,35 @@ DWORD WINAPI mixEntry(LPVOID p) { static_cast<Audio*>(p)->mixThread(); return 0;
 DWORD WINAPI midiEntry(LPVOID p) { static_cast<Audio*>(p)->midiThread(); return 0; }
 struct Lock { Lock() { EnterCriticalSection(&gCs); } ~Lock() { LeaveCriticalSection(&gCs); } };
 }  // namespace
+#endif
 
+#ifdef __ANDROID__
+bool Audio::init(const Res& res) {
+  res_ = &res;
+  AAudioStreamBuilder* b = nullptr;
+  if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return false;
+  AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_OUTPUT);
+  AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
+  AAudioStreamBuilder_setChannelCount(b, 2);
+  AAudioStreamBuilder_setSampleRate(b, RATE);
+  AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+  AAudioStream* st = nullptr;
+  aaudio_result_t r = AAudioStreamBuilder_openStream(b, &st);
+  AAudioStreamBuilder_delete(b);
+  if (r != AAUDIO_OK) return false;
+  AAudioStream_requestStart(st);
+  wave_ = st;
+  gMixThread = std::thread([this] { mixThread(); });
+  return true;
+}
+void Audio::shutdown() {
+  quit_ = true;
+  if (gMixThread.joinable()) gMixThread.join();
+  if (wave_) { AAudioStream_requestStop(static_cast<AAudioStream*>(wave_)); AAudioStream_close(static_cast<AAudioStream*>(wave_)); wave_ = nullptr; }
+}
+void Audio::allNotesOff() {}
+void Audio::midiThread() {}
+#else
 bool Audio::init(const Res& res) {
   res_ = &res;
   InitializeCriticalSection(&gCs);
@@ -60,6 +108,7 @@ void Audio::shutdown() {
   }
   if (midi_) { allNotesOff(); midiOutClose(HMIDIOUT(midi_)); midi_ = nullptr; }
 }
+#endif
 
 // ---------------------------------------------------------------- samples
 int Audio::load(const std::string& wavName) {
@@ -145,12 +194,18 @@ bool Audio::chPlaying(int c) { Lock l; return c >= 0 && c < 8 && ch_[c].on; }
 void Audio::stopAll() { Lock l; for (auto& v : ch_) v.on = false; shots_.clear(); }
 
 void Audio::mixThread() {
+#ifndef __ANDROID__
   HWAVEOUT wo = HWAVEOUT(wave_);
+#endif
   std::vector<float> acc(FRAMES * 2);
   while (!quit_) {
+#ifndef __ANDROID__
     WaitForSingleObject(HANDLE(event_), 50);
+#endif
     for (int i = 0; i < NBUF && !quit_; i++) {
+#ifndef __ANDROID__
       if (!(gHdr[i].dwFlags & WHDR_DONE)) continue;
+#endif
       std::fill(acc.begin(), acc.end(), 0.0f);
       {
         Lock l;
@@ -181,7 +236,11 @@ void Audio::mixThread() {
         gBuf[i][k] = int16_t(std::clamp(x, -1.0f, 1.0f) * 32000);
       }
       if (record) record->insert(record->end(), gBuf[i], gBuf[i] + FRAMES * 2);
+#ifdef __ANDROID__
+      AAudioStream_write(static_cast<AAudioStream*>(wave_), gBuf[i], FRAMES, 200 * 1000000LL);   // blocks until the device takes it
+#else
       waveOutWrite(wo, &gHdr[i], sizeof(WAVEHDR));
+#endif
     }
   }
 }
@@ -230,6 +289,7 @@ bool Audio::parseMidi(const std::string& name, Song& out) {
   return !out.ev.empty();
 }
 
+#ifndef __ANDROID__
 void Audio::allNotesOff() {
   if (!midi_) return;
   for (int c = 0; c < 16; c++) {
@@ -237,6 +297,8 @@ void Audio::allNotesOff() {
     midiOutShortMsg(HMIDIOUT(midi_), DWORD(0xB0 | c) | 121 << 8);
   }
 }
+
+#endif
 
 void Audio::musicPlay(const std::string& mid, bool loop) {
   Song s;
@@ -257,6 +319,7 @@ void Audio::musicQueue(const std::string& mid, bool loop) {
 void Audio::musicStop() { Lock l; queue_.clear(); curValid_ = false; restart_ = true; }
 std::string Audio::musicCurrent() { Lock l; return curValid_ ? cur_.name : std::string(); }
 
+#ifndef __ANDROID__
 void Audio::midiThread() {
   HMIDIOUT mo = HMIDIOUT(midi_);
   using clk = std::chrono::steady_clock;
@@ -307,3 +370,4 @@ void Audio::midiThread() {
     Sleep(2);
   }
 }
+#endif

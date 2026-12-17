@@ -1,7 +1,12 @@
 // Input bindings: see input.h.
 #include "input.h"
 
+#ifdef __ANDROID__
+#include "../android/android_main.h"
+int androidScanOf(int vk);   // android_main.cpp: scan code (| 0x100 extended) of a virtual key
+#else
 #include <mmsystem.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -93,9 +98,14 @@ void Config::defaults() {
 }
 
 static std::wstring get(const std::wstring& path, const wchar_t* sec, const std::wstring& key) {
+#ifdef __ANDROID__
+  (void)path; (void)sec; (void)key;
+  return L"\x01";   // no ini file on Android: the defaults apply
+#else
   wchar_t buf[256];
   GetPrivateProfileStringW(sec, key.c_str(), L"\x01", buf, 256, path.c_str());
   return buf;
+#endif
 }
 static bool has(const std::wstring& v) { return !(v.size() == 1 && v[0] == 1); }
 static int num(const std::wstring& v, int def) {
@@ -140,6 +150,9 @@ void Config::load(const std::wstring& path) {
   joyIgnoreXInput = num(get(path, L"joystick", L"ignore_xinput_controllers"), 1);
 }
 
+#ifdef __ANDROID__
+bool Config::save(const std::wstring&) const { return false; }
+#else
 bool Config::save(const std::wstring& path) const {
   HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (h == INVALID_HANDLE_VALUE) return false;
@@ -175,6 +188,8 @@ bool Config::save(const std::wstring& path) const {
   return ok;
 }
 
+#endif
+
 int Config::fromPhys(int K, int* act) const {
   if (K <= 0) return K;
   for (int a = 0; a < N_ACT; a++)
@@ -192,6 +207,20 @@ int Config::physOf(int origK) const {
   return origK;
 }
 
+#ifdef __ANDROID__
+int vkToK(int vk) { return vk > 0 && vk < 256 ? androidScanOf(vk) : 0; }
+int kToVk(int K) {
+  if (K <= 0) return 0;
+  for (int vk = 1; vk < 256; vk++) if (androidScanOf(vk) == K) return vk;
+  return 0;
+}
+std::wstring keyName(int K) {
+  if (K <= 0) return L"";
+  wchar_t f[32];
+  std::swprintf(f, 32, L"Key 0x%03X", K);
+  return f;
+}
+#else
 int vkToK(int vk) {
   UINT v = MapVirtualKeyW(UINT(vk), 4 /* MAPVK_VK_TO_VSC_EX */);
   if (!v) return 0;
@@ -217,6 +246,7 @@ std::wstring keyName(int K) {
   std::swprintf(f, 32, L"Key 0x%03X", K);
   return f;
 }
+#endif
 std::wstring joyName(int code) {
   if (code <= 0) return L"";
   static const wchar_t* pov[4] = {L"POV up", L"POV right", L"POV down", L"POV left"};
@@ -230,6 +260,12 @@ std::wstring padName(int code) {
   return n[code - 1];
 }
 
+#ifdef __ANDROID__
+bool isXInputDevice(WORD, WORD, const std::wstring&) { return false; }
+// no separate joystick on Android: a game controller is read through Gamepad (gAI)
+void Joystick::init(bool) { present = false; }
+void Joystick::poll() {}
+#else
 // An XInput controller also appears as a winmm joystick: its device path has "IG_" (Microsoft's documented test).
 bool isXInputDevice(WORD vid, WORD pid, const std::wstring& name) {
   UINT n = 0;
@@ -286,6 +322,8 @@ void Joystick::poll() {
   pov = j.dwPOV == JOY_POVCENTERED || j.dwPOV > 36000 ? -1 : int((j.dwPOV + 4500) / 9000) % 4;
 }
 
+#endif
+
 bool Joystick::down(int code) const {
   if (code >= 1 && code <= 32) return (btn >> (code - 1)) & 1;
   if (code >= 33 && code <= 36) return pov == code - 33;
@@ -315,6 +353,25 @@ float Joystick::axis(const AxisMap& m, int deadPct) const {
 }
 
 // ---- game controller (XInput, loaded from the system DLL) ----
+#ifdef __ANDROID__
+void Gamepad::init() { poll(); }
+void Gamepad::poll() {
+  prev = btn;
+  float tx = gAI.touchAx[0], ty = gAI.touchAx[1];
+  present = gAI.padConnected || gAI.touchActive;
+  if (!present) { btn = prev = 0; return; }
+  std::lock_guard<std::mutex> g(gAI.mu);
+  for (int i = 0; i < N_PADAX; i++) ax[i] = gAI.padAx[i];
+  if (gAI.touchActive) {      // the touch stick acts as the left stick (a real controller's stick wins when it is moved)
+    if (std::fabs(ax[1]) < 0.05f) ax[1] = tx;
+    if (std::fabs(ax[2]) < 0.05f) ax[2] = ty;
+  }
+  btn = gAI.padBtn | gAI.touchBtn;
+  if (btn >> P_LT & 1 && ax[5] < 0.5f) ax[5] = 1;
+  if (btn >> P_RT & 1 && ax[6] < 0.5f) ax[6] = 1;
+  ax[7] = ax[6] - ax[5];
+}
+#else
 struct XiState { DWORD packet; WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; };
 
 void Gamepad::init() {
@@ -345,6 +402,8 @@ void Gamepad::poll() {
   if (ax[6] > 0.4f) b |= 1 << P_RT;
   btn = b;
 }
+
+#endif
 
 int Gamepad::firstPressed() const {
   for (int c = 1; c <= N_PADBTN; c++) if (pressed(c)) return c;

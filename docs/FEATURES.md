@@ -57,10 +57,10 @@ The campaign progress and the pilot statistics are stored in `build\f22native.sa
   (TAKEOFF, SOARINTR, SOARLOOP), destruction of an enemy / friendly aircraft, crash (CRSHBURN, DIELOOP),
   mission completion (F-22WIN), landing; in combat the ACT3 / ACT5 pieces according to the threat.
 - Time of day (the upper 4 bits of byte 0 of the ORF: day, night, dawn, overcast, sunset): the original swaps the whole palette
-  using the PALttnn.PCX palettes (0x2309c). The terrain tiles are now drawn with their index in PAL<region><time of day>.PCX
-  (the BIN trailer palette is the same only for region 4 by day, so the old region-4 fit was wrong for regions 1-3), and the terrain
-  gets no further colour matrix. Models and clouds still use the affine mapping fitted on region 4 (~2 colour values deviation) applied to
-  the final 3D colour; the sky / fog colour was measured from the original screenshots (PAL04nn). Clouds: SKY5.BMP on a single plane at 2000 wu altitude (0x72b0), 8 wu per texel (0xb960: the 12-bit world coordinate shifted left by 9, the texel is its top byte; the texture repeats every 2048 wu).
+  (0x2309c). The terrain tiles are drawn with the BIN trailer palette of the theater; the PAL<region><time of day>.PCX palettes were tried
+  for the tiles (version 1.3) and turn them into noise (they belong to the sky / backdrop pictures), so that was reverted. The time of day is an
+  affine colour mapping fitted on region 4 (~2 colour values deviation) applied to the final 3D colour (terrain, models, clouds); the sky / fog
+  colour was measured from the original screenshots (PAL04nn). Clouds: SKY5.BMP on a single plane at 2000 wu altitude (0x72b0), 8 wu per texel (0xb960: the 12-bit world coordinate shifted left by 9, the texel is its top byte; the texture repeats every 2048 wu).
   Sun / moon: SUN01.PCX, MOON64.PCX. For trying out: `--tod 1..5` overrides the mission's time of day.
 - Transparent canopy: the models' 0x80 material flag (brightness modulating, 128 = unchanged) also applies to a material
   without a name – the F-22's canopy (colour 80) is a darkening glass through which the pilot and the instrument panel can be seen.

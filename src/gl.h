@@ -1,6 +1,17 @@
 // Minimal OpenGL 3.3 loader (no external library): functions above 1.1 are
 // loaded via wglGetProcAddress.
 #pragma once
+#ifdef __ANDROID__
+#include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
+#include "../android/winshim.h"
+#ifndef GL_BGRA
+#define GL_BGRA 0x80E1
+#endif
+#ifndef GL_TEXTURE_MAX_ANISOTROPY
+#define GL_TEXTURE_MAX_ANISOTROPY 0x84FE
+#endif
+#else
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -9,6 +20,7 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <GL/wglext.h>
+#endif
 
 #define F22_GL_FUNCS(X)                                                    \
   X(PFNGLCREATESHADERPROC, glCreateShader)                                 \
@@ -40,9 +52,11 @@
   X(PFNGLGENERATEMIPMAPPROC, glGenerateMipmap)                             \
   X(PFNGLACTIVETEXTUREPROC, glActiveTexture)
 
+#ifndef __ANDROID__   // on Android the GLES 3 entry points are linked directly
 #define F22_DECL(t, n) extern t n;
 F22_GL_FUNCS(F22_DECL)
 #undef F22_DECL
+#endif
 
 bool loadGL();
 GLuint makeProgram(const char* vs, const char* fs);

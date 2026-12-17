@@ -1,6 +1,10 @@
 #include "world.h"
 
+#ifdef __ANDROID__
+#include "../android/winshim.h"
+#else
 #include <direct.h>
+#endif
 
 #include "imgio.h"
 
@@ -107,17 +111,14 @@ bool Terrain::buildTiles(const Res& res, int th, std::vector<uint8_t>& rgba, int
   // tile set: 128 paletted 128x128 tiles + RGBQUAD palette
   const size_t DATA = 0x208, TRAILER = DATA + 128 * 16384;
   uint8_t pal[768];
-  // The original shows the tiles' indices through the region's PAL<region><tod>.PCX palette (0x2309c / 0x230cb loads it for the screen).
-  // That is the exact colour of every tile at every time of day; the BIN trailer palette is the same only for region 4 (day).
-  std::snprintf(nm, sizeof nm, "PAL%02d%02d.PCX", th, tod);
-  Image im;
-  if (decodePCX(res.get(nm), im)) std::memcpy(pal, im.pal, 768);
-  else
-    for (int i = 0; i < 256; i++) {
-      pal[i * 3 + 0] = bin.p[TRAILER + 4 + i * 4 + 2];
-      pal[i * 3 + 1] = bin.p[TRAILER + 4 + i * 4 + 1];
-      pal[i * 3 + 2] = bin.p[TRAILER + 4 + i * 4 + 0];
-    }
+  // The tile colours are the BIN trailer palette of the theater (the PAL<region><tod>.PCX files are the sky / backdrop pictures: their
+  // palettes turn the tiles into noise). The time of day is applied by the terrain shader's colour matrix.
+  (void)tod;
+  for (int i = 0; i < 256; i++) {
+    pal[i * 3 + 0] = bin.p[TRAILER + 4 + i * 4 + 2];
+    pal[i * 3 + 1] = bin.p[TRAILER + 4 + i * 4 + 1];
+    pal[i * 3 + 2] = bin.p[TRAILER + 4 + i * 4 + 0];
+  }
   rgba.assign(size_t(128) * 128 * 128 * 4, 255);
   for (int k = 0; k < 128; k++) {
     const uint8_t* src = bin.p + DATA + (bin.u32(4 + k * 4) & 0xFFFFFF);
@@ -179,7 +180,8 @@ bool Terrain::load(const Res& res, int th, const std::string& mapName, std::stri
   if (!bin.ok() || !ref.ok() || ref.n < 24576) { err = "Missing terrain data: " + mapName; return false; }
 
   std::vector<uint8_t> rgba;
-  palTod = buildTiles(res, th, rgba, tod) && res.has(std::string("PAL") + char('0' + th / 10) + char('0' + th % 10) + char('0' + tod / 10) + char('0' + tod % 10) + ".PCX");
+  palTod = false;
+  buildTiles(res, th, rgba, tod);
   tileRgba = rgba;
   theaterId = th;
   customTile.assign(128, {}); customW.assign(128, 0);

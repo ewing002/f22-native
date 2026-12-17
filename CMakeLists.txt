@@ -9,6 +9,21 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+if(ANDROID)
+  # Android (NativeActivity, OpenGL ES 3.0, AAudio): a shared library, packaged into an APK by android/build_apk.py.
+  enable_language(C)
+  set(NDK_GLUE ${CMAKE_ANDROID_NDK}/sources/android/native_app_glue)
+  add_library(f22native SHARED
+    src/main.cpp src/world.cpp src/res.cpp src/hud.cpp src/gl.cpp src/sim.cpp src/ui.cpp src/menu.cpp src/audio.cpp src/fx.cpp src/kdv.cpp src/aivm.cpp src/aiunit.cpp src/aibridge.cpp src/imgio.cpp src/input.cpp
+    android/android_main.cpp android/winshim.cpp android/touchui.cpp ${NDK_GLUE}/android_native_app_glue.c)
+  target_include_directories(f22native PRIVATE ${NDK_GLUE} third_party)
+  target_compile_definitions(f22native PRIVATE NOMINMAX)
+  target_compile_options(f22native PRIVATE -O2 -fno-strict-aliasing -Wno-narrowing)
+  target_link_options(f22native PRIVATE -u ANativeActivity_onCreate)
+  target_link_libraries(f22native PRIVATE GLESv3 EGL android log aaudio)
+  return()
+endif()
+
 add_executable(f22native WIN32
   src/main.cpp src/world.cpp src/res.cpp src/hud.cpp src/gl.cpp src/sim.cpp src/ui.cpp src/menu.cpp src/audio.cpp src/fx.cpp src/kdv.cpp src/aivm.cpp src/aiunit.cpp src/aibridge.cpp src/imgio.cpp src/input.cpp)
 target_include_directories(f22native PRIVATE third_party)   # Khronos GL/glext.h, GL/wglext.h (MIT), KHR/khrplatform.h: MSVC's SDK lacks them
