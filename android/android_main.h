@@ -20,6 +20,8 @@ struct AndroidInput {
   float touchAx[2] = {};                 // virtual stick: x right +, y up +
   int touchBtn = 0;                      // bit = inp::PadBtn
   bool touchActive = false;
+  int padPulse = 0;                      // a button pressed and let go at once (Start's short press): set for one poll
+  double lastPad = 0, lastTouch = 0;     // when the controller / the touch screen was used last (touch buttons: automatic)
 };
 extern AndroidInput gAI;
 void androidPost(UINT msg, WPARAM wp, LPARAM lp);
@@ -27,4 +29,15 @@ int androidWidth();
 int androidHeight();
 float androidDensity();                  // screen density factor (1.0 = 160 dpi)
 void androidFinish();
+// the launcher's settings (f22native.ini) and the in-game menu (F22Activity.java, PlayMenu.java)
+#include <string>
+#include <utility>
+#include <vector>
+int androidCfgInt(const char* key, int def);
+std::string androidCfgStr(const char* key);
+void androidCfgSet(const char* key, int v);
+std::string androidLangDir();
+void androidOpenMenu();
+std::vector<std::pair<std::string, int>> androidSettings();
+void androidSwapInterval(int n);
 #endif

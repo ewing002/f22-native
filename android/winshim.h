@@ -75,7 +75,7 @@ bool DeleteFileW(const wchar_t* p);
 DWORD GetFileAttributesW(const wchar_t* p);
 int _mkdir(const char* p);
 void androidRegisterWndProc(WNDPROC p);
-void androidSurfaceSize(int& w, int& h);
+int androidWidth();                  // 0: no surface (the app is in the background)
 
 // the app's files directory (RESOURCE.RES, F22.EXE, saves, ini) and path helpers: the game builds paths with a backslash
 std::string androidFilesDir();

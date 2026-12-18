@@ -1,0 +1,38 @@
+# texts: game
+# Magyar fordítás. Formátum: angol szöveg => fordítás (UTF-8). Ami nincs itt, angolul jelenik meg.
+language => Magyar
+
+# messages of the port
+FPS on => FPS be
+FPS off => FPS ki
+Cheat on: invulnerable => Csalás be: sérthetetlen
+Cheat off => Csalás ki
+Screenshot saved => Kép elmentve
+Screenshot could not be saved => A képet nem sikerült elmenteni
+Benchmark => Benchmark
+average => átlag
+slowest 1% => leglassabb 1%
+Measuring the settings => A beállítások mérése
+
+# touch controls (Android)
+Fire => Tűz
+Weapon => Fegyver
+Air => Légi
+Ground => Földi
+Nearest => Közeli
+Goals => Célok
+Eject => Katapult
+Gear => Futómű
+Flaps => Szárny
+Brake => Fék
+CM => Zavaró
+Radar => Radar
+View => Nézet
+AP => Robot
+Level => Vízszint
+Pause => Szünet
+End => Vége
+Done => Kész
+Default => Alap
+Drag the buttons where you want them => Húzd a gombokat oda, ahová szeretnéd
+- and +: the size of the one touched last => - és +: az utoljára megérintett gomb mérete

@@ -18,20 +18,29 @@ ninja -C build-android
 py android/build_apk.py build-android f22native.apk
 ```
 
-`build_apk.py` needs no Gradle: it links the manifest with aapt2, adds the library and the one Java class (`F22Activity`, immersive mode),
-aligns and signs (a debug keystore is created next to the APK).
+`build_apk.py` needs no Gradle: it links the manifest with aapt2, adds the library and the Java classes (`LauncherActivity`, and
+`F22Activity` for the game), aligns and signs (a debug keystore is created next to the build folder; keep it, updates need the same key).
 
 ## Install
 
-```
-adb install -r f22native.apk
-adb shell mkdir -p /sdcard/Android/data/io.github.ewing002.f22native/files
-adb push RESOURCE.RES F22.EXE /sdcard/Android/data/io.github.ewing002.f22native/files/
-```
+Install the APK on the phone (`adb install -r f22native.apk`, or open the file on the phone), start it, and press **Import game files**:
+
+- **From a ZIP file** - any ZIP that holds `RESOURCE.RES` and `F22.EXE`, in any folder inside it;
+- **From a folder** - the same with a folder on the phone.
+
+The videos (`*.KDV`) and the replacement textures (PNG files in a `textures` folder) are imported too if they are there. The CD's own `RESOURCE.RES`
+(409 MB) is recognised, the videos are taken from it; the one of the installed game is still needed. The files go to
+`Android/data/io.github.ewing002.f22native/files`, so they can also be copied there over USB (`adb push`). Uninstalling the app deletes them.
+
+## Launcher
+
+The app starts with a launcher: Play (with an automatic start, any touch stops the countdown), import, and the settings: sound effects, skip intro,
+original AI scripts, G effects, resolution, terrain distance, HD textures, sky, touch controls on / off, touch stick direction. The options that the
+game's own menus also have are the same ones (`f22native.sav`); the rest is in `android.cfg`.
 
 ## Controls
 
-- Menus: touch = mouse.
+- Menus: touch = mouse, the Back gesture = Esc.
 - Flight: floating stick on the left half (pitch / roll), throttle ladder on the right edge (0, 60 .. 100, 110 %), FIRE and BRAKE are held,
   the other buttons tap (GEAR, FLAPS, CM, RADAR, VIEW, AP, LEVEL, WPN, AIR, GND, NEAR, GOALS, PAUSE). END and EJECT need a long press.
 - A game controller works as on Windows (same default layout), and a hardware keyboard works too.

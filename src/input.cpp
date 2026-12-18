@@ -99,8 +99,29 @@ void Config::defaults() {
 
 static std::wstring get(const std::wstring& path, const wchar_t* sec, const std::wstring& key) {
 #ifdef __ANDROID__
-  (void)path; (void)sec; (void)key;
-  return L"\x01";   // no ini file on Android: the defaults apply
+  // the launcher (LauncherActivity.java) writes the same file: [section] and key=value lines, read once
+  static std::wstring was;
+  static std::vector<std::pair<std::wstring, std::wstring>> kv;     // "section/key" -> value
+  if (path != was) {
+    was = path;
+    kv.clear();
+    std::string p(path.begin(), path.end());
+    FILE* f = std::fopen(androidFixPath(p).c_str(), "r");
+    char line[512];
+    std::wstring cur;
+    while (f && std::fgets(line, sizeof line, f)) {
+      std::string l = line;
+      while (!l.empty() && (l.back() == '\n' || l.back() == '\r' || l.back() == ' ')) l.pop_back();
+      if (l.empty() || l[0] == ';') continue;
+      if (l[0] == '[') { cur = std::wstring(l.begin() + 1, l.end() - (l.back() == ']' ? 1 : 0)); continue; }
+      size_t e = l.find('=');
+      if (e != std::string::npos) kv.push_back({cur + L"/" + std::wstring(l.begin(), l.begin() + e), std::wstring(l.begin() + e + 1, l.end())});
+    }
+    if (f) std::fclose(f);
+  }
+  std::wstring k = std::wstring(sec) + L"/" + key;
+  for (auto& x : kv) if (x.first == k) return x.second;
+  return L"\x01";   // not there: the default
 #else
   wchar_t buf[256];
   GetPrivateProfileStringW(sec, key.c_str(), L"\x01", buf, 256, path.c_str());
@@ -366,7 +387,8 @@ void Gamepad::poll() {
     if (std::fabs(ax[1]) < 0.05f) ax[1] = tx;
     if (std::fabs(ax[2]) < 0.05f) ax[2] = ty;
   }
-  btn = gAI.padBtn | gAI.touchBtn;
+  btn = gAI.padBtn | gAI.touchBtn | gAI.padPulse;
+  gAI.padPulse = 0;
   if (btn >> P_LT & 1 && ax[5] < 0.5f) ax[5] = 1;
   if (btn >> P_RT & 1 && ax[6] < 0.5f) ax[6] = 1;
   ax[7] = ax[6] - ax[5];

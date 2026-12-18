@@ -237,6 +237,7 @@ void Audio::mixThread() {
       }
       if (record) record->insert(record->end(), gBuf[i], gBuf[i] + FRAMES * 2);
 #ifdef __ANDROID__
+      if (androidWidth() <= 0) std::memset(gBuf[i], 0, sizeof gBuf[i]);   // in the background: silent
       AAudioStream_write(static_cast<AAudioStream*>(wave_), gBuf[i], FRAMES, 200 * 1000000LL);   // blocks until the device takes it
 #else
       waveOutWrite(wo, &gHdr[i], sizeof(WAVEHDR));

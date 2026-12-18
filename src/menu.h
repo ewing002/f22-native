@@ -49,6 +49,7 @@ class Menu {
   // settings (OPTIONS / MORE OPTIONS screen; saved in the profile)
   struct Settings { int sfx = 100, music = 80, texDist = 100; bool skyHigh = true; int joy = 1; bool fullscreen = false; bool gEffects = true; bool hdTex = false; } settings;
   std::string mission;                     // the selected mission (e.g. C04M01)
+  void saveSettings() { saveProfile(); }    // the "opt" line of f22native.sav (the launcher's tuning)
   Scr scr = MAIN;
 
  private:

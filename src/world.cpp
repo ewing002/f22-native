@@ -324,6 +324,8 @@ void Models::reloadTextures() {
   for (auto& [key, s] : src_) { auto it = tex_.find(key); if (it != tex_.end() && it->second) upload(it->second, s); }
 }
 
+bool gSunSoft = true;                               // the launcher's "Soft edge of the sun" (addition)
+
 namespace {
 struct Tex3 { std::string name; int flags, mode, frames, delay; float rgb[3]; };
 struct Part {
@@ -759,7 +761,7 @@ bool Renderer::initSky(const Res& res) {
       rgba[i * 4] = im.pal[c * 3]; rgba[i * 4 + 1] = im.pal[c * 3 + 1]; rgba[i * 4 + 2] = im.pal[c * 3 + 2];
       rgba[i * 4 + 3] = c == key ? 0 : 255;
     }
-    if (k == 0) {                                   // sun: we fade the hard palette edge radially (addition; not the original edge)
+    if (k == 0 && gSunSoft) {                       // sun: we fade the hard palette edge radially (addition; not the original edge)
       for (int y = 0; y < im.h; y++)
         for (int x = 0; x < im.w; x++) {
           float u = (x + 0.5f) / im.w * 2 - 1, v = (y + 0.5f) / im.h * 2 - 1;

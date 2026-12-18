@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F-22 Lightning II</title>
+<style>
+:root{--bg:#0b0d16;--card:#161925;--ink:#eceef5;--dim:#b0b5c8;--line:#2a2e42;--acc:#f09628}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Segoe UI",Roboto,system-ui,sans-serif}
+input[name=l]{position:absolute;opacity:0;pointer-events:none}
+header{position:relative;padding:30px 20px 22px;text-align:center;background:#101828 url(data/launcher_scene.bmp) center/cover;border-bottom:1px solid var(--line)}
+header:before{content:"";position:absolute;inset:0;background:rgba(8,10,20,.72)}
+header>*{position:relative}
+h1{margin:4px 0 0;font-size:32px;font-weight:600;letter-spacing:.5px}
+header p{margin:2px 0 0;color:var(--dim)}
+.sw{margin-top:14px}
+.sw label{display:inline-block;font-size:14px;padding:5px 16px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;cursor:pointer}
+#hu:checked~header label[for=hu],#en:checked~header label[for=en]{background:var(--acc);border-color:var(--acc);color:#18100a}
+#hu:checked~main.en,#en:checked~main.hu{display:none}
+main{max-width:900px;margin:0 auto;padding:10px 20px 60px}
+h2{margin:36px 0 10px;font-size:21px;font-weight:600;color:var(--acc)}
+h3{margin:20px 0 6px;font-size:17px;font-weight:600}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:10px;overflow:hidden}
+th,td{padding:8px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+th{font-weight:600;color:var(--dim);font-size:14px}
+td:first-child{width:40%}
+kbd{display:inline-block;padding:0 7px;border:1px solid #454a66;border-bottom-width:2px;border-radius:6px;background:#22253a;font:14px "Segoe UI",Roboto,sans-serif;white-space:nowrap}
+code{background:#22253a;padding:1px 6px;border-radius:5px;font-size:14px}
+ul,ol{padding-left:22px}
+li{margin:4px 0}
+.note{color:var(--dim);font-size:15px}
+</style>
+</head>
+<body>
+<input type="radio" name="l" id="hu" checked>
+<input type="radio" name="l" id="en">
+<header>
+<h1>F-22 Lightning II</h1>
+<p>NovaLogic, 1996 &ndash; natív újraírás / native rewrite (Windows, Android)</p>
+<div class="sw"><label for="hu">Magyar</label> <label for="en">English</label></div>
+</header>
+
+<main class="hu">
+<h2>Indítás</h2>
+<p>Az <code>f22native.exe</code> a launcherrel indul (Androidon az alkalmazás ikonja). Itt mindent be lehet állítani, aztán az <b>Indítás</b> gomb elindítja a játékot. Ha a beállított ideig (alapból 10 másodperc) nem nyúlsz semmihez, magától elindul; a visszaszámlálás az Indítás gombon látszik, bármilyen bevitel leállítja. A launcher egérrel, billentyűzettel és kontrollerrel is kezelhető (PC: nyilak, Enter, Tab; kontroller: D-pad, A = választ, B = vissza, LB / RB = oldalak, Start = Indítás).</p>
+<p class="note">Parancssor (PC): <code>f22native.exe --play</code> a launcher nélkül indítja a játékot a mentett beállításokkal; <code>--launcher</code> mindig a launchert mutatja.</p>
+
+<h2>Játékfájlok importálása</h2>
+<p>A játék fájljai nincsenek a programban: a saját példányodból olvassa be a launcher <b>Játékfájlok</b> oldala, külön program nélkül (PC-n és Androidon is):</p>
+<ul>
+<li><b>A CD vagy a lemezképe</b> (<code>.iso</code>, <code>.bin</code>, <code>.img</code>), egy <code>.zip</code>, vagy maga a CD mappája. A CD egymagában elég: a <code>NOVA\RESOURCE.RES</code>-ben benne van a telepített <code>RESOURCE.RES</code>, az <code>F22.EXE</code> és a videók is.</li>
+<li><b>A telepített játék mappája</b> (<code>F22.EXE</code> és <code>RESOURCE.RES</code>). PC-n a <b>Játék használata a helyén</b> gomb nem másol semmit, csak megjegyzi a mappát.</li>
+</ul>
+<p>Minden fájlt ellenőriz, és érthetően kiírja, ha valami hiányzik vagy nem jó. A videók nem kötelezők (a CD-n vannak).</p>
+
+<h2>Irányítás – billentyűzet</h2>
+<table>
+<tr><th>Mit csinál</th><th>Billentyű</th></tr>
+<tr><td>Botkormány</td><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>&larr;</kbd> <kbd>&rarr;</kbd></td></tr>
+<tr><td>Oldalkormány</td><td><kbd>Del</kbd> / <kbd>PgDn</kbd></td></tr>
+<tr><td>Tolóerő 0 / 60 / 70 / 80 / 90 / 100 / 110 %</td><td><kbd>5</kbd> <kbd>6</kbd> <kbd>7</kbd> <kbd>8</kbd> <kbd>9</kbd> <kbd>0</kbd> <kbd>-</kbd> (110 = utánégető)</td></tr>
+<tr><td>Tűz</td><td><kbd>Szóköz</kbd></td></tr>
+<tr><td>Fegyver: AMRAAM / Sidewinder / gépágyú / JDAM, következő</td><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd>, <kbd>W</kbd></td></tr>
+<tr><td>Légi célpont: következő / előző / legközelebbi</td><td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> / <kbd>'</kbd></td></tr>
+<tr><td>Földi célpont: lista / előző / következő</td><td><kbd>Enter</kbd> / <kbd>[</kbd> / <kbd>]</kbd></td></tr>
+<tr><td>Futómű, fékszárny, fék</td><td><kbd>G</kbd>, <kbd>F</kbd>, <kbd>B</kbd></td></tr>
+<tr><td>Zavarótöltet, radar</td><td><kbd>C</kbd>, <kbd>R</kbd></td></tr>
+<tr><td>Robotpilóta / vízszintbe állítás</td><td><kbd>A</kbd> / <kbd>L</kbd></td></tr>
+<tr><td>Útpont: haza / következő</td><td><kbd>H</kbd> / <kbd>N</kbd></td></tr>
+<tr><td>Nézetek</td><td><kbd>F1</kbd> &hellip; <kbd>F8</kbd>, MFD-oldalak: numerikus <kbd>7</kbd> <kbd>9</kbd> <kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd> <kbd>2</kbd></td></tr>
+<tr><td>Körülnézés, nézet alapra</td><td><kbd>Ctrl</kbd>/<kbd>Alt</kbd> + nyilak, <kbd>Alt+W</kbd>; külső nézet közelít / távolít: <kbd>S</kbd> / <kbd>X</kbd></td></tr>
+<tr><td>Időgyorsítás 1x / 2x / 4x / 6x</td><td><kbd>F9</kbd> <kbd>F10</kbd> <kbd>F11</kbd> <kbd>F12</kbd></td></tr>
+<tr><td>Szárnysegéd: őrjárat / kötelék / támadás / a te célod / fedezés</td><td><kbd>Ctrl+P</kbd> <kbd>Ctrl+F</kbd> <kbd>Ctrl+E</kbd> <kbd>Ctrl+M</kbd> <kbd>Ctrl+C</kbd></td></tr>
+<tr><td>Katapultálás</td><td><kbd>Ctrl+J</kbd></td></tr>
+<tr><td>Küldetéscélok, szünet, fordított magassági kormány</td><td><kbd>M</kbd>, <kbd>P</kbd>, <kbd>I</kbd></td></tr>
+<tr><td>Küldetés vége</td><td><kbd>Esc</kbd></td></tr>
+</table>
+<h3>A port saját billentyűi</h3>
+<table>
+<tr><td>FPS kijelzés be / ki</td><td><kbd>Ctrl+F11</kbd></td></tr>
+<tr><td>Teljes képernyő</td><td><kbd>Alt+Enter</kbd>; a menükben <kbd>F11</kbd> is (repülés közben az F11 az eredeti időgyorsítás)</td></tr>
+<tr><td>Képmentés (<code>screenshots</code> mappa, PNG)</td><td><kbd>Ctrl+F12</kbd>; a menükben <kbd>F12</kbd> is</td></tr>
+<tr><td>Csalás (sérthetetlenség) be / ki</td><td><kbd>Ctrl+F9</kbd></td></tr>
+<tr><td>HUD fényereje</td><td><kbd>,</kbd> / <kbd>.</kbd></td></tr>
+</table>
+<p>Minden műveletnek más billentyű adható a launcher <b>Billentyűk és egér</b> oldalán (kattints a műveletre, aztán nyomd meg a billentyűt; jobb klikk: nincs billentyű). A menük egérrel mennek, mint az eredetiben.</p>
+
+<h2>Kontroller és joystick</h2>
+<p>Xbox (XInput) kontroller és bármilyen Windows-joystick; játék közben is csatlakoztatható. Alap kiosztás: bal kar = botkormány, jobb kar vízszintesen = oldalkormány, RT tűz, LT fék, A fegyverváltás, B zavarótöltet, X / D-pad balra következő / előző légi cél, Y pilótafülke / külső nézet, LB futómű, RB fékszárny, D-pad fel / le tolóerő, jobbra radar, jobb kar lenyomva legközelebbi cél, bal kar lenyomva vízszintbe állítás, Start szünet, Back küldetés vége. A launcher <b>Kontroller</b> oldalán minden gomb, tengely, invertálás és holtjáték átállítható (PC-n a joystick gombjai is). A menük a kontrollerrel is végigvihetők.</p>
+
+<h2>Érintős irányítás (Android)</h2>
+<p>Repülés közben bal oldalon lebegő botkormány (ahová a hüvelykujj leér), jobb szélen a tolóerő-csúszka, jobbra lent a Tűz, Fegyver, Légi cél, Földi cél, Legközelebbi és Célok gombok, felül sorban a Katapult (nyomva tartva), Futómű, Fékszárny, Fék, CM (zavarótöltet), Radar, Nézet, AP (robotpilóta), Vízszint, Szünet és Vége (nyomva tartva). A menükben az ujj az egér.</p>
+<ul>
+<li><b>Áthelyezés és átméretezés:</b> a launcher <b>Érintős irányítás</b> oldalán vagy játék közben a lenyíló menüben a <b>Gombok áthelyezése és átméretezése</b>: húzd a gombokat oda, ahová szeretnéd; a <b>-</b> és <b>+</b> az utoljára megérintett méretét állítja, az <b>Alap</b> visszaállít, a <b>Kész</b> elmenti.</li>
+<li><b>Láthatóság:</b> Ki (csak a kis menügomb marad) / Automatikus (kontroller használatakor eltűnnek) / Mindig; az átlátszóság állítható.</li>
+<li><b>Lenyíló menü:</b> a jobb felső kis gomb (kontrolleren a Start nyomva tartása) megnyitja; amíg nyitva van, a játék áll, és minden változás rögtön látszik: FPS, terep részletessége, ég, HD textúrák, árnyékok, hangerő, érintős gombok, kilépés a launcherbe.</li>
+</ul>
+
+<h2>A launcher beállításai</h2>
+<ul>
+<li><b>Képernyő:</b> ablak / teljes képernyő, ablakméret (Androidon a 3D kép felbontása), FPS, terep részletességi távolsága, ég (High / Low), HD textúrák, árnyékok, a nap lágy széle.</li>
+<li><b>Hang:</b> hangeffektek és zene hangereje (az eredeti OPTIONS képernyővel közös). Androidon az eredeti MIDI-zene nem szól (nincs MIDI-szintetizátor).</li>
+<li><b>Billentyűk és egér</b>, <b>Kontroller</b>: lásd fent.</li>
+<li><b>Játék:</b> eredeti MI-szkriptek, intróvideók, csalás, ILS, üzenetnapló, kormányzás a földön, HUD fényerő-billentyűk, magától indulás, cél-FPS és hangolás, benchmark, <b>Eredeti</b>, alapbeállítások, textúrák kimentése / betöltése, képmentések mappája, ez a leírás.</li>
+<li><b>Nyelv</b>, <b>Játékfájlok</b>: lásd lent és fent.</li>
+</ul>
+<p class="note">Képszűrők (scanline, CRT) nincsenek: azok a 2D-s játékokhoz valók, ez a játék 3D-ben, a képernyő felbontásán rajzol.</p>
+
+<h2>Javítások az eredetihez képest és kikapcsolásuk</h2>
+<p>Minden hozzáadott dolog külön kikapcsolható a launcherben; az <b>Eredeti</b> gomb egyszerre kapcsolja ki mindet:</p>
+<ul>
+<li>HD textúrák (kétszeres felbontás, vagy saját PNG-k a <code>textures</code> mappából)</li>
+<li>a repülőgépek árnyéka a földön, a nap lágy széle</li>
+<li>ILS leszállást segítő jelzés a HUD-on, üzenetnapló a pilótafülke felső kijelzőjén</li>
+<li>kormányzás a földön a botkormánnyal, a HUD fényerő-billentyűi, az elsötétülés / vörösödés nagy G-nél</li>
+<li>csalás (sérthetetlenség), FPS kijelzés</li>
+<li>a port egyszerűbb saját MI-je helyett az <b>eredeti MI-szkriptek</b> futnak (ez az alap)</li>
+</ul>
+<p>A teljes képernyő, az átállítható billentyűk és a kontroller is hozzáadott, de ezek nem változtatják meg a játékot.</p>
+
+<h2>Textúrák</h2>
+<p>A <b>Textúrák kimentése</b> minden eredeti textúrát PNG-be ment a <code>textures</code> mappába (Androidon: <code>Android/data/io.github.ewing002.f22native/files/textures</code>). Az átszerkesztett, azonos nevű PNG-ket a játék onnan tölti be; a <b>Textúrák betöltése (HD)</b> gomb PNG-ket vagy egy <code>.zip</code>-et másol oda, és bekapcsolja a HD textúrákat.</p>
+
+<h2>Mentés</h2>
+<p>A pilóták, a hadjárat és a statisztika az <code>f22native.sav</code>-ba kerül, mint az eredetiben a profil. A launcher beállításai az <code>f22native.ini</code>-be, a billentyűk és gombok az <code>f22input.ini</code>-be, Androidon az érintős gombok helye a <code>touch.ini</code>-be.</p>
+
+<h2>Benchmark, cél-FPS</h2>
+<p>A <b>Benchmark</b> mindig ugyanazt a repülést játssza le teljes sebességgel (fele pilótafülkéből, fele kívülről), a végén kiírja az átlagos FPS-t és a leglassabb 1%-ot, és hozzáírja a <code>benchmark.txt</code>-hez. A <b>cél-FPS</b> mellett a <b>Hangolás</b> a legszebb beállítástól lefelé méri végig a HD textúrákat, a terep részletességét, az eget és az árnyékokat, és az elsőt tartja meg, amelyik hozza a célt; az eredményt kiírja és elmenti.</p>
+
+<h2>Új nyelv hozzáadása, fordítás</h2>
+<ol>
+<li>A launcher <b>Nyelv</b> oldalán a <b>Nyelv hozzáadása</b> listában válaszd ki a nyelvet (elöl a rendszer nyelve): megerősítés után kimenti a két szövegfájlt a <code>lang</code> mappába (<code>lang\&lt;kód&gt;.txt</code> a launcher, <code>lang\game\&lt;kód&gt;.txt</code> a játék szövegei), és átáll rá.</li>
+<li>Írd a fordítást a <code>=&gt;</code> jelek után, UTF-8-ban mentsd. Ami üres marad, angolul jelenik meg.</li>
+<li>Máshol készült fordítás: <b>Lefordított fájl betöltése</b> (a fájl neve a nyelv kódjával kezdődjön: <code>de-launcher.txt</code>, <code>de-game.txt</code>). A <b>szövegek kimentése</b> gombokkal üres listát is kaphatsz.</li>
+</ol>
+<p class="note">A játékban a port saját feliratai (FPS, üzenetek, érintős gombok) fordíthatók, valódi betűtípussal (Windowson Segoe UI, Androidon Roboto). Az eredeti játék szövegei egyelőre angolok maradnak: a menük feliratai a háttérképekbe vannak rajzolva, a HUD és az eligazítás az eredeti pixeles betűkkel készül.</p>
+
+<h2>Ha gond van</h2>
+<ul>
+<li>A beállítások az <code>f22native.ini</code>-ben vannak; a launcher <b>Minden beállítás alaphelyzetbe</b> gombja visszaállít mindent.</li>
+<li>Nem indul: nézd meg a Játékfájlok oldalt; az <code>F22.EXE</code> és a <code>RESOURCE.RES</code> kell (a CD-ről is importálható).</li>
+<li>Lassú: válassz kisebb cél-FPS-t és nyomd meg a <b>Hangolás</b>t, vagy kapcsold ki a HD textúrákat; Androidon kisebb felbontást.</li>
+<li>Nincsenek videók: importáld a CD-t (vagy a lemezképét) is.</li>
+<li>A kontroller nem működik: a Kontroller oldalon látszik, megtalálta-e; Androidon a gombok ott újra kioszthatók.</li>
+</ul>
+</main>
+
+<main class="en">
+<h2>Starting</h2>
+<p><code>f22native.exe</code> starts with the launcher (on Android: the app's icon). Everything can be set there, then <b>Play</b> starts the game. Without any input for the chosen time (10 seconds by default) it starts by itself; the countdown is on the Play button and any input stops it. The launcher works with the mouse, the keyboard and a controller (PC: arrows, Enter, Tab; controller: d-pad, A = choose, B = back, LB / RB = pages, Start = Play).</p>
+<p class="note">Command line (PC): <code>f22native.exe --play</code> starts the game without the launcher, with the saved settings; <code>--launcher</code> always shows the launcher.</p>
+
+<h2>Importing the game's files</h2>
+<p>Nothing of the game is in the program: the launcher's <b>Game files</b> page reads it from your own copy, with no other program (on the PC and on Android):</p>
+<ul>
+<li><b>The CD or its image</b> (<code>.iso</code>, <code>.bin</code>, <code>.img</code>), a <code>.zip</code>, or the CD's folder. The CD alone is enough: its <code>NOVA\RESOURCE.RES</code> holds the installed <code>RESOURCE.RES</code>, <code>F22.EXE</code> and the videos.</li>
+<li><b>The installed game's folder</b> (<code>F22.EXE</code> and <code>RESOURCE.RES</code>). On the PC, <b>Use the game where it is</b> copies nothing, it only remembers the folder.</li>
+</ul>
+<p>Every file is checked, and it says clearly what is missing or wrong. The videos are optional (they are on the CD).</p>
+
+<h2>Controls – keyboard</h2>
+<table>
+<tr><th>What it does</th><th>Key</th></tr>
+<tr><td>Stick</td><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>&larr;</kbd> <kbd>&rarr;</kbd></td></tr>
+<tr><td>Rudder</td><td><kbd>Del</kbd> / <kbd>PgDn</kbd></td></tr>
+<tr><td>Throttle 0 / 60 / 70 / 80 / 90 / 100 / 110 %</td><td><kbd>5</kbd> <kbd>6</kbd> <kbd>7</kbd> <kbd>8</kbd> <kbd>9</kbd> <kbd>0</kbd> <kbd>-</kbd> (110 = afterburner)</td></tr>
+<tr><td>Fire</td><td><kbd>Space</kbd></td></tr>
+<tr><td>Weapon: AMRAAM / Sidewinder / cannon / JDAM, next</td><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd>, <kbd>W</kbd></td></tr>
+<tr><td>Air target: next / previous / nearest</td><td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> / <kbd>'</kbd></td></tr>
+<tr><td>Ground target: list / previous / next</td><td><kbd>Enter</kbd> / <kbd>[</kbd> / <kbd>]</kbd></td></tr>
+<tr><td>Gear, flaps, brake</td><td><kbd>G</kbd>, <kbd>F</kbd>, <kbd>B</kbd></td></tr>
+<tr><td>Countermeasures, radar</td><td><kbd>C</kbd>, <kbd>R</kbd></td></tr>
+<tr><td>Autopilot / autolevel</td><td><kbd>A</kbd> / <kbd>L</kbd></td></tr>
+<tr><td>Waypoint: home / next</td><td><kbd>H</kbd> / <kbd>N</kbd></td></tr>
+<tr><td>Views</td><td><kbd>F1</kbd> &hellip; <kbd>F8</kbd>, MFD pages: keypad <kbd>7</kbd> <kbd>9</kbd> <kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd> <kbd>2</kbd></td></tr>
+<tr><td>Look around, view back to default</td><td><kbd>Ctrl</kbd>/<kbd>Alt</kbd> + arrows, <kbd>Alt+W</kbd>; external view zoom in / out: <kbd>S</kbd> / <kbd>X</kbd></td></tr>
+<tr><td>Time compression 1x / 2x / 4x / 6x</td><td><kbd>F9</kbd> <kbd>F10</kbd> <kbd>F11</kbd> <kbd>F12</kbd></td></tr>
+<tr><td>Wingman: patrol / formation / attack / your target / cover</td><td><kbd>Ctrl+P</kbd> <kbd>Ctrl+F</kbd> <kbd>Ctrl+E</kbd> <kbd>Ctrl+M</kbd> <kbd>Ctrl+C</kbd></td></tr>
+<tr><td>Eject</td><td><kbd>Ctrl+J</kbd></td></tr>
+<tr><td>Mission goals, pause, inverted elevator</td><td><kbd>M</kbd>, <kbd>P</kbd>, <kbd>I</kbd></td></tr>
+<tr><td>End of the mission</td><td><kbd>Esc</kbd></td></tr>
+</table>
+<h3>The port's own keys</h3>
+<table>
+<tr><td>FPS on / off</td><td><kbd>Ctrl+F11</kbd></td></tr>
+<tr><td>Fullscreen</td><td><kbd>Alt+Enter</kbd>; in the menus <kbd>F11</kbd> too (in flight F11 is the original's time compression)</td></tr>
+<tr><td>Screenshot (<code>screenshots</code> folder, PNG)</td><td><kbd>Ctrl+F12</kbd>; in the menus <kbd>F12</kbd> too</td></tr>
+<tr><td>Cheat (invulnerable) on / off</td><td><kbd>Ctrl+F9</kbd></td></tr>
+<tr><td>HUD brightness</td><td><kbd>,</kbd> / <kbd>.</kbd></td></tr>
+</table>
+<p>Every action can get another key on the launcher's <b>Keyboard and mouse</b> page (click the action, then press the key; right click: no key). The menus work with the mouse, as in the original.</p>
+
+<h2>Controller and joystick</h2>
+<p>An Xbox (XInput) controller and any Windows joystick; they can be connected during the game too. Default layout: left stick = stick, right stick sideways = rudder, RT fire, LT brake, A next weapon, B countermeasures, X / d-pad left next / previous air target, Y cockpit / external view, LB gear, RB flaps, d-pad up / down throttle, right radar, right stick click nearest target, left stick click autolevel, Start pause, Back end of the mission. On the launcher's <b>Controller</b> page every button, axis, inversion and dead zone can be changed (on the PC the joystick's buttons too). The menus can be used with the controller as well.</p>
+
+<h2>Touch controls (Android)</h2>
+<p>In flight: a floating stick on the left (where the thumb goes down), the throttle slider on the right edge, Fire, Weapon, Air, Ground, Nearest and Goals at the bottom right, and along the top Eject (hold), Gear, Flaps, Brake, CM (countermeasures), Radar, View, AP (autopilot), Level, Pause and End (hold). In the menus the finger is the mouse.</p>
+<ul>
+<li><b>Moving and resizing:</b> <b>Move and resize the buttons</b> on the launcher's <b>Touch controls</b> page, or in the drop-down menu during the game: drag the buttons where you want them; <b>-</b> and <b>+</b> change the size of the one touched last, <b>Default</b> puts them back, <b>Done</b> saves.</li>
+<li><b>Visibility:</b> Off (only the small menu button stays) / Automatic (they disappear while a controller is used) / Always; the opacity can be set.</li>
+<li><b>Drop-down menu:</b> the small button at the top right (on a controller: hold Start) opens it; while it is open the game stands still and every change shows at once: FPS, terrain detail, sky, HD textures, shadows, sound, touch buttons, quit to the launcher.</li>
+</ul>
+
+<h2>The launcher's settings</h2>
+<ul>
+<li><b>Display:</b> window / fullscreen, window size (on Android the 3D picture's resolution), FPS, terrain detail distance, sky (High / Low), HD textures, shadows, soft edge of the sun.</li>
+<li><b>Sound:</b> sound effects and music volume (shared with the original OPTIONS screen). On Android the original's MIDI music is not played (no MIDI synthesizer).</li>
+<li><b>Keyboard and mouse</b>, <b>Controller</b>: see above.</li>
+<li><b>Game:</b> original AI scripts, intro videos, cheat, ILS, message log, steering on the ground, HUD brightness keys, starting by itself, target FPS and tuning, benchmark, <b>Original</b>, reset, texture export / import, screenshots folder, this manual.</li>
+<li><b>Language</b>, <b>Game files</b>: see below and above.</li>
+</ul>
+<p class="note">There are no picture filters (scanlines, CRT): they are for the 2D games; this one draws in 3D at the screen's resolution.</p>
+
+<h2>Additions to the original and switching them off</h2>
+<p>Every addition can be switched off on its own in the launcher; <b>Original</b> switches all of them off at once:</p>
+<ul>
+<li>HD textures (twice the resolution, or your own PNG files from the <code>textures</code> folder)</li>
+<li>the shadows of the aircraft on the ground, the soft edge of the sun</li>
+<li>the ILS landing aid on the HUD, the message log on the cockpit's top display</li>
+<li>steering on the ground with the stick, the HUD brightness keys, blackout / redout under high G</li>
+<li>the cheat (invulnerable), the FPS counter</li>
+<li>the <b>original AI scripts</b> run instead of the port's simpler AI (the default)</li>
+</ul>
+<p>Fullscreen, the rebindable keys and the controller are additions too, but they do not change the game.</p>
+
+<h2>Textures</h2>
+<p><b>Export the textures</b> saves every original texture as a PNG file into the <code>textures</code> folder (on Android: <code>Android/data/io.github.ewing002.f22native/files/textures</code>). Edited PNG files with the same names are loaded from there; <b>Import textures (HD)</b> copies PNG files or a <code>.zip</code> there and switches HD textures on.</p>
+
+<h2>Saving</h2>
+<p>The pilots, the campaign and the statistics go to <code>f22native.sav</code>, like the original's profile. The launcher's settings are in <code>f22native.ini</code>, the keys and buttons in <code>f22input.ini</code>, and on Android the places of the touch buttons in <code>touch.ini</code>.</p>
+
+<h2>Benchmark, target FPS</h2>
+<p><b>Run benchmark</b> plays the same flight every time at full speed (half of it from the cockpit, half from outside), then shows the average FPS and the slowest 1 % and adds them to <code>benchmark.txt</code>. With a <b>Target FPS</b> chosen, <b>Tune the settings to it</b> measures the HD textures, the terrain detail, the sky and the shadows from the finest down, keeps the first that holds the target, then shows and saves the result.</p>
+
+<h2>Adding a language, translating</h2>
+<ol>
+<li>On the launcher's <b>Language</b> page choose the language in the <b>Add a language</b> list (the system's language is first): after you confirm it, both text files are written to the <code>lang</code> folder (<code>lang\&lt;code&gt;.txt</code> the launcher, <code>lang\game\&lt;code&gt;.txt</code> the game's texts) and the launcher switches to it.</li>
+<li>Write the translations after the <code>=&gt;</code> signs and save as UTF-8. What is left empty stays English.</li>
+<li>A translation made elsewhere: <b>Load a translated file</b> (its name starts with the code of the language: <code>de-launcher.txt</code>, <code>de-game.txt</code>). The <b>Save the texts</b> buttons give the empty lists too.</li>
+</ol>
+<p class="note">In the game the port's own texts (FPS, messages, touch buttons) can be translated, drawn with a real typeface (Segoe UI on Windows, Roboto on Android). The original game's texts stay English for now: the menus' captions are drawn into the background pictures, the HUD and the briefings use the original pixel fonts.</p>
+
+<h2>If something is wrong</h2>
+<ul>
+<li>The settings are in <code>f22native.ini</code>; <b>Reset all settings</b> in the launcher puts everything back.</li>
+<li>It does not start: look at the Game files page; <code>F22.EXE</code> and <code>RESOURCE.RES</code> are needed (they can be imported from the CD).</li>
+<li>Slow: choose a lower target FPS and press <b>Tune the settings to it</b>, or switch HD textures off; on Android a lower resolution.</li>
+<li>No videos: import the CD (or its image) too.</li>
+<li>The controller does nothing: the Controller page shows whether it was found; on Android its buttons can be set there again.</li>
+</ul>
+</main>
+</body>
+</html>

@@ -1,0 +1,2 @@
+// The exe's icon, drawn by tools/make_art.py (src/launcher/f22.ico; -DF22_ICON=... for another one).
+1 ICON "@F22_ICON@"

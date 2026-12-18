@@ -8,12 +8,20 @@
 #include <EGL/egl.h>
 #include <unistd.h>
 
+#include <jni.h>
+
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "android_main.h"
 #include "touchui.h"
+#include "../src/port/lang.h"
+#include "../src/port/osd.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "F22", __VA_ARGS__)
 
@@ -36,6 +44,127 @@ int androidHeight() { return gHeight; }
 float androidDensity() { return gDensity; }
 void androidFinish() { if (gApp && gApp->activity) ANativeActivity_finish(gApp->activity); }
 
+// ---------------------------------------------------------------- the launcher's settings (LauncherActivity.java): f22native.ini, key=value lines
+static int gMaxHeight = 1080;              // 0: the screen's own resolution
+static std::string gCfgPath, gLangDir;
+static std::vector<std::pair<std::string, std::string>> gCfgLines;
+static void readConfig(const std::string& path) {
+  gCfgPath = path;
+  gCfgLines.clear();
+  FILE* f = fopen(path.c_str(), "r");
+  if (!f) return;
+  char line[1024];
+  while (fgets(line, sizeof line, f)) {
+    std::string l = line;
+    while (!l.empty() && (l.back() == '\n' || l.back() == '\r' || l.back() == ' ')) l.pop_back();
+    size_t e = l.find('=');
+    if (e == std::string::npos || !e) continue;
+    gCfgLines.push_back({l.substr(0, e), l.substr(e + 1)});
+  }
+  fclose(f);
+}
+std::string androidCfgStr(const char* key) {
+  for (auto& kv : gCfgLines) if (kv.first == key) return kv.second;
+  return "";
+}
+int androidCfgInt(const char* key, int def) {
+  std::string v = androidCfgStr(key);
+  if (v.empty()) return def;
+  char* e = nullptr;
+  long n = strtol(v.c_str(), &e, 10);
+  return e && e != v.c_str() ? int(n) : def;
+}
+void androidCfgSet(const char* key, int v) {
+  std::string s = std::to_string(v);
+  bool put = false;
+  for (auto& kv : gCfgLines) if (kv.first == key) { kv.second = s; put = true; }
+  if (!put) gCfgLines.push_back({key, s});
+  std::string t = gCfgPath + ".part";
+  FILE* f = fopen(t.c_str(), "w");
+  if (!f) return;
+  for (auto& kv : gCfgLines) fprintf(f, "%s=%s\n", kv.first.c_str(), kv.second.c_str());
+  fclose(f);
+  rename(t.c_str(), gCfgPath.c_str());
+}
+std::string androidLangDir() { return gLangDir; }
+
+// ---------------------------------------------------------------- Java (F22Activity): the launcher's options, Roboto texts, the menu
+static JNIEnv* env() {
+  static JNIEnv* e = nullptr;
+  if (!e && gApp) gApp->activity->vm->AttachCurrentThread(&e, nullptr);
+  return e;
+}
+static jmethodID method(const char* name, const char* sig) {
+  JNIEnv* e = env();
+  if (!e) return nullptr;
+  jclass c = e->GetObjectClass(gApp->activity->clazz);
+  jmethodID m = e->GetMethodID(c, name, sig);
+  e->DeleteLocalRef(c);
+  if (e->ExceptionCheck()) { e->ExceptionClear(); return nullptr; }
+  return m;
+}
+static std::vector<std::string> launcherArgs() {
+  std::vector<std::string> r;
+  JNIEnv* e = env();
+  jmethodID m = method("args", "()[Ljava/lang/String;");
+  if (!e || !m) return r;
+  jobjectArray a = (jobjectArray)e->CallObjectMethod(gApp->activity->clazz, m);
+  if (!a) return r;
+  for (jsize i = 0; i < e->GetArrayLength(a); i++) {
+    jstring s = (jstring)e->GetObjectArrayElement(a, i);
+    const char* c = e->GetStringUTFChars(s, nullptr);
+    r.push_back(c);
+    e->ReleaseStringUTFChars(s, c);
+    e->DeleteLocalRef(s);
+  }
+  e->DeleteLocalRef(a);
+  return r;
+}
+void androidOpenMenu() {
+  static jmethodID m = method("openMenu", "()V");
+  if (m) env()->CallVoidMethod(gApp->activity->clazz, m);
+}
+// osd.h: the text's coverage, drawn by android.graphics in Roboto
+bool osd::raster(const std::string& s, int px, bool bold, std::vector<uint8_t>& out, int& w, int& h) {
+  static jmethodID m = method("renderText", "(Ljava/lang/String;IZ)[I");
+  JNIEnv* e = env();
+  if (!m || !e) return false;
+  jstring js = e->NewStringUTF(s.c_str());
+  jintArray a = (jintArray)e->CallObjectMethod(gApp->activity->clazz, m, js, jint(px), jboolean(bold));
+  e->DeleteLocalRef(js);
+  if (e->ExceptionCheck()) { e->ExceptionClear(); return false; }
+  if (!a) return false;
+  jsize n = e->GetArrayLength(a);
+  jint* p = e->GetIntArrayElements(a, nullptr);
+  bool ok = n >= 2 && p[0] > 0 && p[1] > 0 && n >= 2 + p[0] * p[1];
+  if (ok) {
+    w = p[0]; h = p[1];
+    out.resize(size_t(w) * h);
+    for (size_t i = 0; i < out.size(); i++) out[i] = uint8_t(uint32_t(p[2 + i]) >> 24);
+  }
+  e->ReleaseIntArrayElements(a, p, JNI_ABORT);
+  e->DeleteLocalRef(a);
+  return ok;
+}
+// the menu's changes (PlayMenu.java, UI thread) -> the game's thread (main.cpp androidSettings)
+static std::mutex gSetMu;
+static std::vector<std::pair<std::string, int>> gSettings;
+extern "C" JNIEXPORT void JNICALL Java_io_github_ewing002_f22native_F22Activity_nativeSetting(JNIEnv* e, jclass, jstring k, jint v) {
+  const char* c = e->GetStringUTFChars(k, nullptr);
+  std::lock_guard<std::mutex> g(gSetMu);
+  gSettings.push_back({c, int(v)});
+  e->ReleaseStringUTFChars(k, c);
+}
+std::vector<std::pair<std::string, int>> androidSettings() {
+  std::lock_guard<std::mutex> g(gSetMu);
+  std::vector<std::pair<std::string, int>> r;
+  r.swap(gSettings);
+  return r;
+}
+void androidSwapInterval(int n) { if (gDpy != EGL_NO_DISPLAY) eglSwapInterval(gDpy, n); }
+static double gStartDown = -1;                 // Start held: the menu (a short press is Start for the game)
+static double nowS() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+
 static bool createContext() {
   gDpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   eglInitialize(gDpy, nullptr, nullptr);
@@ -54,10 +183,10 @@ static bool createContext() {
 
 static void createSurface() {
   if (!gApp->window) return;
-  // the 3D view is rendered at most 1080 px high (battery / heat); the system scales it to the screen
+  // the 3D view is rendered at most gMaxHeight (1080) px high (battery / heat); the system scales it to the screen
   int w = ANativeWindow_getWidth(gApp->window), h = ANativeWindow_getHeight(gApp->window);
   androidScreenSize(w, h);
-  if (h > 1080) { w = w * 1080 / h; h = 1080; }
+  if (gMaxHeight > 0 && h > gMaxHeight) { w = w * gMaxHeight / h; h = gMaxHeight; }
   ANativeWindow_setBuffersGeometry(gApp->window, w, h, 0);
   gSurf = eglCreateWindowSurface(gDpy, gCfg, gApp->window, nullptr);
   if (gSurf == EGL_NO_SURFACE) { LOGI("eglCreateWindowSurface failed: 0x%x", eglGetError()); return; }
@@ -166,6 +295,7 @@ static int32_t onInput(android_app*, AInputEvent* e) {
       std::lock_guard<std::mutex> g(gAI.mu);
       auto ax = [&](int a) { return AMotionEvent_getAxisValue(e, a, 0); };
       gAI.padConnected = true;
+      gAI.lastPad = nowS();
       gAI.padAx[0] = ax(AMOTION_EVENT_AXIS_X); gAI.padAx[1] = -ax(AMOTION_EVENT_AXIS_Y);
       gAI.padAx[2] = ax(AMOTION_EVENT_AXIS_Z); gAI.padAx[3] = -ax(AMOTION_EVENT_AXIS_RZ);
       float lt = std::max(ax(AMOTION_EVENT_AXIS_LTRIGGER), ax(AMOTION_EVENT_AXIS_BRAKE)), rt = std::max(ax(AMOTION_EVENT_AXIS_RTRIGGER), ax(AMOTION_EVENT_AXIS_GAS));
@@ -176,6 +306,7 @@ static int32_t onInput(android_app*, AInputEvent* e) {
       setb(14, lt > 0.4f); setb(15, rt > 0.4f);
       return 1;
     }
+    gAI.lastTouch = nowS();
     return touchMotion(e) ? 1 : 0;
   }
   if (type == AINPUT_EVENT_TYPE_KEY) {
@@ -183,9 +314,17 @@ static int32_t onInput(android_app*, AInputEvent* e) {
     bool down = act == AKEY_EVENT_ACTION_DOWN;
     bool padSrc = (src & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD || (src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK;
     int pb = padBit(ak);
+    if (padSrc && (ak == AKEYCODE_BUTTON_MODE || ak == AKEYCODE_MENU)) { if (down) androidOpenMenu(); return 1; }
+    if (padSrc && pb == 7) {                         // Start: held for half a second opens the menu, a short press is Start
+      if (down && AKeyEvent_getRepeatCount(e) == 0) gStartDown = nowS();
+      if (!down && gStartDown >= 0) { gStartDown = -1; std::lock_guard<std::mutex> g(gAI.mu); gAI.padPulse = 1 << 7; }
+      gAI.lastPad = nowS();
+      return 1;
+    }
     if (padSrc && pb >= 0) {
       std::lock_guard<std::mutex> g(gAI.mu);
       gAI.padConnected = true;
+      gAI.lastPad = nowS();
       if (down) gAI.padBtn |= 1 << pb; else gAI.padBtn &= ~(1 << pb);
       return 1;
     }
@@ -205,6 +344,7 @@ static int32_t onInput(android_app*, AInputEvent* e) {
 }
 
 void androidPollEvents() {
+  if (gStartDown >= 0 && nowS() - gStartDown > 0.5) { gStartDown = -1; androidOpenMenu(); }
   for (;;) {
     int ev;
     android_poll_source* src;
@@ -224,11 +364,23 @@ void android_main(android_app* app) {
   std::string dir = app->activity->externalDataPath ? app->activity->externalDataPath : app->activity->internalDataPath;
   androidSetFilesDir(dir);
   LOGI("files dir: %s", dir.c_str());
+  readConfig(dir + "/f22native.ini");
+  gLangDir = std::string(app->activity->internalDataPath ? app->activity->internalDataPath : dir.c_str()) + "/lang";   // portui Lang.install
+  lang_set_system(androidCfgStr("syslang").c_str());
+  gMaxHeight = androidCfgInt("height", 1080);
+  gTouch.show = androidCfgInt("touchshow", 1);
+  gTouch.alpha = std::clamp(androidCfgInt("touchalpha", 100), 20, 100) / 100.0f;
+  gTouch.invert = androidCfgInt("touch_invert", 0) != 0;
+  touchLoad(dir + "/touch.ini");
   while (!gHasWindow && !app->destroyRequested) androidPollEvents();
   if (!app->destroyRequested) {
-    static char arg0[] = "f22native";
-    static char* argv[] = {arg0, nullptr};
-    __argc = 1; __argv = argv;
+    static std::vector<std::string> args;
+    static std::vector<char*> argv;
+    args = launcherArgs();
+    args.insert(args.begin(), "f22native");
+    for (auto& a : args) argv.push_back(&a[0]);
+    argv.push_back(nullptr);
+    __argc = int(args.size()); __argv = argv.data();
     int rc = gameMain();
     LOGI("game ended: %d", rc);
   }

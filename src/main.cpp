@@ -12,6 +12,8 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -38,8 +40,22 @@
 #include "world.h"
 #include "imgio.h"
 #include "input.h"
+#include "port/lang.h"
+#include "port/osd.h"
 
 using sim::D3;
+
+extern bool gSunSoft;                                // world.cpp: the sun's soft edge (addition)
+bool benchOn();                                      // the benchmark is running (below)
+#ifndef __ANDROID__
+int launcherMain();                                  // launcher/launcher.cpp
+#endif
+
+// The port's settings (f22native.ini [f22] on Windows, the launcher's android.cfg on Android): the additions to the original,
+// each can be switched off in the launcher ("Original" switches all of them off), and what the launcher passes to the game.
+struct PortCfg {
+  bool shadows = true, ils = true, msgLog = true, taxiSteer = true, hudKeys = true, cheat = false;
+} gPort;
 
 namespace {
 
@@ -95,7 +111,7 @@ inp::Config gInput;                                  // key / joystick / game co
 
 // A held key, by its original meaning: when the action of that key is bound to another key, the other key is read.
 bool keyDown(int vk) {
-  if (gAutotest) return gInject.count(vk) != 0;
+  if (gAutotest || benchOn()) return gInject.count(vk) != 0;
   if (GetForegroundWindow() != gWnd) return false;
   int K = inp::vkToK(vk);
   if (K) {
@@ -223,7 +239,7 @@ sim::Controls readControls() {
   c.stickY = pitch * 127 * (gInvert ? -1 : 1);
   c.stickX = mod ? 0 : (keyDown(VK_RIGHT) - keyDown(VK_LEFT)) * 127;
   c.rudder = (keyDown(VK_NEXT) - keyDown(VK_DELETE)) * 127;
-  if (W.player && W.player->onGround && c.rudder == 0) c.rudder = c.stickX;   // taxiing: A/D also steers (convenience)
+  if (gPort.taxiSteer && W.player && W.player->onGround && c.rudder == 0) c.rudder = c.stickX;   // taxiing: the stick also steers (addition)
   c.fire = keyDown(VK_SPACE);
   c.brake = keyDown('B');
   if (!gAutotest && gMenu.settings.joy && GetForegroundWindow() == gWnd) {
@@ -550,7 +566,7 @@ void render(int Wd, int Ht) {
   // terrain) let it show through buildings and aircraft, the more so the farther away they were (issue #1).
   gR.beginModels(gVP, gCamPos, gFogDist);
   for (auto& it : items) if (it.decal) gR.drawModel(it, gCamPos, 0, now);
-  for (auto& it : items) if (it.shadowY < 1e8f) gR.drawShadow(it, gCamPos);
+  if (gPort.shadows) for (auto& it : items) if (it.shadowY < 1e8f) gR.drawShadow(it, gCamPos);
   for (auto& it : items) if (!it.decal) gR.drawModel(it, gCamPos, 0, now);
   glEnable(GL_BLEND); glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR); glDepthMask(GL_FALSE);
   for (auto& it : items) gR.drawModel(it, gCamPos, 1, now);
@@ -661,34 +677,60 @@ void drawGEffect() {
 // Touch controls (android/touchui.cpp) drawn into the HUD layer: buttons, the floating stick, the throttle slider.
 void drawTouchUi(int Wd, int Ht) {
   touchLayout(Wd, Ht);
-  const uint32_t TXT = 0xFFFFFF, ON = 0xFFD84D;
-  int sc = std::max(2, Ht / 220), th = std::max(2, Ht / 200);
-  static const float DARK[4] = {0.02f, 0.06f, 0.04f, 0.55f}, DARKON[4] = {0.45f, 0.35f, 0.0f, 0.75f};
-  static const float RING[4] = {0.55f, 1.0f, 0.6f, 0.95f}, RINGON[4] = {1.0f, 0.85f, 0.3f, 1.0f};
-  for (auto& b : gTouch.btn) touchDisc(b.x, b.y, b.r, float(th), b.down ? DARKON : DARK, b.down ? RINGON : RING, Wd, Ht);
-  // stick: where the finger went down (or the resting place), and the knob
-  float sx = gTouch.stickOn ? gTouch.stickX0 : gTouch.stickHomeX, sy = gTouch.stickOn ? gTouch.stickY0 : gTouch.stickHomeY;
-  touchDisc(sx, sy, gTouch.stickR, float(th), DARK, gTouch.stickOn ? RING : DARK, Wd, Ht);
-  float kx = gTouch.stickOn ? gTouch.stickX : sx, ky = gTouch.stickOn ? gTouch.stickY : sy;
-  float dx = kx - sx, dy = ky - sy, l = std::sqrt(dx * dx + dy * dy);
-  if (l > gTouch.stickR) { kx = sx + dx / l * gTouch.stickR; ky = sy + dy / l * gTouch.stickR; }
-  touchDisc(kx, ky, gTouch.stickR * 0.3f, float(th), gTouch.stickOn ? DARKON : DARK, gTouch.stickOn ? RINGON : RING, Wd, Ht);
-  // throttle: a bar with the seven levels (0, 60 .. 100, 110 %)
-  static const char* LV[7] = {"0", "60", "70", "80", "90", "100", "110"};
-  int cur = std::clamp(int(gTouch.thr * 6 + 0.5f), 0, 6);
-  float bw = 0.045f * Ht;
-  for (int i = 0; i < 7; i++) {
-    float y = gTouch.thrY1 - (gTouch.thrY1 - gTouch.thrY0) * float(i) / 6.0f;
-    bool on = i == cur && (gTouch.thrOn || gTouch.thr > 0);
-    touchDisc(gTouch.thrX, y, bw, float(th), on ? DARKON : DARK, on ? RINGON : RING, Wd, Ht);
-    const char* t = LV[i];
-    gHud.ptext(gSmall, int(gTouch.thrX) - gHud.ptextW(gSmall, t, sc) / 2, int(y) - gSmall.h * sc / 2, t, on ? ON : TXT, sc);
+  glViewport(0, 0, Wd, Ht);
+  const float A = gTouch.alpha, px = std::max(12.0f, Ht / 34.0f), th = std::max(2.0f, Ht / 200.0f);
+  const float DARK[4] = {0.02f, 0.06f, 0.04f, 0.55f * A}, DARKON[4] = {0.45f, 0.35f, 0.0f, 0.75f * A};
+  const float RING[4] = {0.55f, 1.0f, 0.6f, 0.95f * A}, RINGON[4] = {1.0f, 0.85f, 0.3f, A}, SEL[4] = {1.0f, 0.55f, 0.1f, 1.0f};
+  const uint32_t TXT = 0xFFFFFF00 | uint32_t(240 * A), ON = 0xFFD84D00 | uint32_t(255 * A);
+  bool flight = (gApp == APP_FLIGHT && !gVideoActive) || gTouch.edit;
+  if (flight && touchVisible()) {
+    for (size_t i = 0; i < gTouch.btn.size(); i++) {
+      auto& b = gTouch.btn[i];
+      touchDisc(b.x, b.y, b.r, th, b.down ? DARKON : DARK, gTouch.edit && gTouch.sel == int(i) ? SEL : b.down ? RINGON : RING, Wd, Ht);
+    }
+    // stick: where the finger went down (or the resting place), and the knob
+    float sx = gTouch.stickOn ? gTouch.stickX0 : gTouch.stickHomeX, sy = gTouch.stickOn ? gTouch.stickY0 : gTouch.stickHomeY;
+    touchDisc(sx, sy, gTouch.stickR, th, DARK, gTouch.edit && gTouch.sel == -2 ? SEL : gTouch.stickOn ? RING : DARK, Wd, Ht);
+    float kx = gTouch.stickOn ? gTouch.stickX : sx, ky = gTouch.stickOn ? gTouch.stickY : sy;
+    float dx = kx - sx, dy = ky - sy, l = std::sqrt(dx * dx + dy * dy);
+    if (l > gTouch.stickR) { kx = sx + dx / l * gTouch.stickR; ky = sy + dy / l * gTouch.stickR; }
+    touchDisc(kx, ky, gTouch.stickR * 0.3f, th, gTouch.stickOn ? DARKON : DARK, gTouch.stickOn ? RINGON : RING, Wd, Ht);
+    // throttle: a bar with the seven levels (0, 60 .. 100, 110 %)
+    static const char* LV[7] = {"0", "60", "70", "80", "90", "100", "110"};
+    int cur = std::clamp(int(gTouch.thr * 6 + 0.5f), 0, 6);
+    float tp = gTouch.thrR * 0.75f;
+    for (int i = 0; i < 7; i++) {
+      float y = gTouch.thrY1 - (gTouch.thrY1 - gTouch.thrY0) * float(i) / 6.0f;
+      bool on = i == cur && (gTouch.thrOn || gTouch.thr > 0);
+      touchDisc(gTouch.thrX, y, gTouch.thrR, th, on ? DARKON : DARK, gTouch.edit && gTouch.sel == -3 ? SEL : on ? RINGON : RING, Wd, Ht);
+      osd::text(LV[i], gTouch.thrX, y - tp * 0.62f, tp, on ? ON : TXT, 1);
+    }
+    // the labels: real letters (Roboto), translated; one size for all, the one that fits every circle
+    float lp = px;
+    for (auto& b : gTouch.btn) while (lp > 9 && osd::width(T(b.label), lp, true) > b.r * 1.7f) lp -= 1;
+    for (auto& b : gTouch.btn) osd::text(T(b.label), b.x, b.y - lp * 0.62f, lp, b.down ? ON : TXT, 1, false, true);
   }
-  int bs = sc;                                                     // one text size for all labels: the one that fits every circle
-  for (auto& b : gTouch.btn) while (bs > 1 && gHud.ptextW(gSmall, b.label, bs) > int(b.r * 1.7f)) bs--;
-  for (auto& b : gTouch.btn) {
-    int tw = gHud.ptextW(gSmall, b.label, bs);
-    gHud.ptext(gSmall, int(b.x) - tw / 2, int(b.y) - gSmall.h * bs / 2, b.label, b.down ? ON : TXT, bs);
+  // the menu button (top right), in every mode
+  const float MF[4] = {0.03f, 0.04f, 0.06f, 0.6f}, MR[4] = {1.0f, 1.0f, 1.0f, 0.85f};
+  float mx = gTouch.menuX, my = gTouch.menuY, mr = gTouch.menuR;
+  if (!gTouch.edit) {
+    touchDisc(mx, my, mr, th, gTouch.menuDown ? DARKON : MF, MR, Wd, Ht);
+    for (int k = 0; k < 3; k++) osd::panel(mx - mr * 0.45f, my - mr * 0.38f + k * mr * 0.32f, mr * 0.9f, mr * 0.13f, 0xFFFFFFE8);
+    osd::topRight = Wd - (mx - mr * 1.3f);                  // the FPS counter stays left of it
+  } else {                                                  // edit mode: - + Default Done, and what to do
+    const char* names[4] = {"-", "+", T("Default"), T("Done")};
+    float bh = px * 2.0f, gap = px * 0.6f, tw = 0, bw[4];
+    for (int i = 0; i < 4; i++) { bw[i] = std::max(bh * 1.4f, osd::width(names[i], px, true) + px * 1.8f); tw += bw[i] + (i ? gap : 0); }
+    float x = (Wd - tw) / 2, y = Ht * 0.30f;
+    for (int i = 0; i < 4; i++) {
+      float* r = gTouch.editBtn[i];
+      r[0] = x; r[1] = y; r[2] = bw[i]; r[3] = bh;
+      osd::panel(x, y, bw[i], bh, i == 3 ? 0xF09628F0 : 0x0B0D16E0);
+      osd::text(names[i], x + bw[i] / 2, y + (bh - px * 1.2f) / 2, px * (i < 2 ? 1.3f : 1.0f), i == 3 ? 0x181008FF : 0xF0F2F8FF, 1, false, true);
+      x += bw[i] + gap;
+    }
+    osd::text(T("Drag the buttons where you want them"), Wd / 2.0f, y + bh + px * 0.8f, px, 0xF0F2F8FF, 1, true);
+    osd::text(T("- and +: the size of the one touched last"), Wd / 2.0f, y + bh + px * 2.6f, px, 0xF0F2F8FF, 1, true);
   }
 }
 #endif
@@ -834,7 +876,7 @@ void drawHud(int Wd, int Ht) {
     TC(280, 120 - TXH / 2, std::to_string(int(ft)), HUDC);
 
     // ILS (not from the original): localizer (vertical) and glide slope (horizontal) indicators, with gear down
-    if (!W.crashed && W.gearPos < 64) {
+    if (gPort.ils && !W.crashed && W.gearPos < 64) {
       auto I = W.ils();
       if (I.active) {
         float cx = Wd / 2.0f, cy = Ht / 2.0f, k = 14 * S;                 // 1° = 14 units
@@ -1004,7 +1046,6 @@ void drawHud(int Wd, int Ht) {
   size_t first = ms.size() > 3 ? ms.size() - 3 : 0;
   for (size_t i = first; i < ms.size(); i++) TC(160, 213 + 8.0f * float(i - first), ms[i], CYAN);
 #ifdef __ANDROID__
-  if (gApp == APP_FLIGHT) drawTouchUi(Wd, Ht);
 #endif
   gHud.present();
 }
@@ -1199,6 +1240,7 @@ void drawMfd(Hud& H, int Wd, int Ht, int page, bool tex = false) {
       std::vector<std::string> ms;
       for (auto& m : W.msgs) ms.push_back(hudAscii(m.text));
       if (tex) {                                          // cockpit (addition): with the SMALL320 font, wrapped, the latest lines
+        if (!gPort.msgLog) break;                         // switched off: blank, as in the original
         const int x0 = IN0[0] + 2, x1 = IN0[2] - 2, lh = gSmall320.h + 1;
         std::vector<std::pair<std::string, bool>> lines;
         for (size_t i = 0; i < ms.size(); i++) {
@@ -1801,7 +1843,7 @@ void flightKey(int sc, bool ext, bool shift, bool ctrl, bool alt) {
   }
   if (alt) return;
   if (sc >= 0x3B && sc <= 0x42) { selectView(sc - 0x3B); return; }        // F1..F8 (0x2998c)
-  if (!ext && (sc == 0x33 || sc == 0x34)) {                                  // , . : HUD brightness (addition)
+  if (!ext && gPort.hudKeys && (sc == 0x33 || sc == 0x34)) {                 // , . : HUD brightness (addition)
     gHud.brightness = std::clamp(gHud.brightness + (sc == 0x34 ? 0.2f : -0.2f), 0.2f, 1.0f);
     W.say("HUD BRIGHTNESS " + std::to_string(int(gHud.brightness * 100 + 0.5f)) + "%", 1.5f);
     return;
@@ -1870,6 +1912,101 @@ void bindAction(int a) {
   }
 }
 
+// ---------------------------------------------------------------- the port's settings and keys
+#ifdef __ANDROID__
+int portGet(const char* key, int def) { return androidCfgInt(key, def); }
+void portSet(const char* key, int v) { androidCfgSet(key, v); }
+std::string portGetStr(const char* key) { return androidCfgStr(key); }
+#else
+std::string portIni() { return exeDir() + "\\f22native.ini"; }
+int portGet(const char* key, int def) { return int(GetPrivateProfileIntA("f22", key, def, portIni().c_str())); }
+void portSet(const char* key, int v) { WritePrivateProfileStringA("f22", key, std::to_string(v).c_str(), portIni().c_str()); }
+std::string portGetStr(const char* key) { char b[1024]; GetPrivateProfileStringA("f22", key, "", b, sizeof b, portIni().c_str()); return b; }
+#endif
+bool gWantShot = false, gTouchEditStart = false;
+bool gMenuOpen = false;                              // Android: the in-game menu is open, the game stands still
+#ifdef __ANDROID__
+bool touchEditOn() { return gTouch.edit; }
+#else
+bool touchEditOn() { return false; }
+#endif
+#ifdef __ANDROID__
+// the in-game menu's changes (PlayMenu.java -> nativeSetting): applied at once, and kept
+void applyAndroidSettings() {
+  for (auto& [k, v] : androidSettings()) {
+    auto& st = gMenu.settings;
+    if (k == "menu") gMenuOpen = v != 0;
+    else if (k == "edit") { gMenuOpen = false; touchEdit(true); }
+    else if (k == "fps") { osd::fps = v != 0; portSet("fps", v); }
+    else if (k == "shadows") { gPort.shadows = v != 0; portSet("shadows", v); }
+    else if (k == "sunsoft") { gSunSoft = v != 0; portSet("sunsoft", v); }
+    else if (k == "touchshow") { gTouch.show = v; gTouch.enabled = v != 0; gAI.touchActive = gTouch.mode == 1 && v != 0; portSet("touchshow", v); }
+    else if (k == "touchalpha") { gTouch.alpha = std::clamp(v, 20, 100) / 100.0f; portSet("touchalpha", v); }
+    else if (k == "sfx" || k == "music" || k == "texdist" || k == "sky" || k == "geffects" || k == "hdtex") {
+      if (k == "sfx") st.sfx = v; else if (k == "music") st.music = v; else if (k == "texdist") st.texDist = v;
+      else if (k == "sky") st.skyHigh = v != 0; else if (k == "geffects") st.gEffects = v != 0; else st.hdTex = v != 0;
+      gMenu.saveSettings();
+    }
+  }
+}
+#endif
+// Ctrl+F11: FPS; F11 (menus, videos) and Alt+Enter: full screen; Ctrl+F12 (F12 in the menus): screenshot; Ctrl+F9: cheat.
+// F9..F12 alone are the original's time compression in flight, so there the Ctrl variants are used.
+bool portKey(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  if (lp & (1 << 30)) return false;                      // auto-repeat
+  bool ctrl = GetKeyState(VK_CONTROL) & 0x8000, alt = GetKeyState(VK_MENU) & 0x8000, flight = gApp == APP_FLIGHT && !gVideoActive;
+  if (msg == WM_KEYDOWN && wp == VK_F11 && ctrl) {
+    osd::fps = !osd::fps;
+    portSet("fps", osd::fps);
+    osd::show(T(osd::fps ? "FPS on" : "FPS off"));
+    return true;
+  }
+  if (msg == WM_KEYDOWN && wp == VK_F11 && !ctrl && !alt && !flight) {
+    toggleFullscreen(h);
+    gMenu.settings.fullscreen = gFullscreen;
+    return true;
+  }
+  if (msg == WM_KEYDOWN && wp == VK_F12 && (ctrl || !flight)) { gWantShot = true; return true; }
+  if (msg == WM_KEYDOWN && wp == VK_F9 && ctrl && flight) {
+    gPort.cheat = !gPort.cheat;
+    portSet("cheat", gPort.cheat);
+    osd::show(T(gPort.cheat ? "Cheat on: invulnerable" : "Cheat off"));
+    return true;
+  }
+  return false;
+}
+// the picture just drawn (before the port's texts are put on it), into screenshots\f22_<date>_<time>.png
+void screenshot() {
+  gWantShot = false;
+  std::vector<uint8_t> px(size_t(gW) * gH * 4), up(px.size());
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, gW, gH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+  for (int y = 0; y < gH; y++) std::memcpy(&up[size_t(y) * gW * 4], &px[size_t(gH - 1 - y) * gW * 4], size_t(gW) * 4);
+  for (size_t i = 3; i < up.size(); i += 4) up[i] = 255;
+  std::string dir = exeDir() + "\\screenshots";
+#ifdef __ANDROID__
+  _mkdir(dir.c_str());
+#else
+  CreateDirectoryA(dir.c_str(), nullptr);
+#endif
+  time_t t = time(nullptr);
+  char name[64];
+  strftime(name, sizeof name, "\\f22_%Y%m%d_%H%M%S.png", localtime(&t));
+  osd::show(T(savePng(dir + name, gW, gH, up) ? "Screenshot saved" : "Screenshot could not be saved"));
+}
+// the end of every frame: the port's texts over the picture, then the swap
+void drawTouchUi(int Wd, int Ht);
+void present(HDC dc, double dt) {
+  if (gWantShot) screenshot();
+  osd::size(gW, gH);
+#ifdef __ANDROID__
+  drawTouchUi(gW, gH);
+#endif
+  osd::frameTime(dt);
+  osd::draw(gW, gH);
+  SwapBuffers(dc);
+}
+
 LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
     case WM_SIZE: gW = LOWORD(lp); gH = HIWORD(lp); return 0;
@@ -1885,6 +2022,7 @@ LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_CHAR: if (gVideoActive) return 0; if (gApp == APP_MENU) { gMenu.chr(int(wp)); return 0; } break;
     case WM_KEYDOWN: case WM_SYSKEYDOWN: {
+      if (portKey(h, msg, wp, lp)) return 0;           // the port's own keys (FPS, fullscreen, screenshot, cheat)
       if (gVideoActive && !(msg == WM_SYSKEYDOWN && wp == VK_RETURN) && !(msg == WM_SYSKEYDOWN && wp == VK_F4)) { gVideoSkip = true; return 0; }
       if (msg == WM_SYSKEYDOWN && wp == VK_RETURN && !(lp & (1 << 30))) { toggleFullscreen(h); gMenu.settings.fullscreen = gFullscreen; return 0; }   // Alt+Enter
       if (gApp == APP_MENU) {
@@ -2524,14 +2662,145 @@ bool runInputTest() {
   return fails == 0;
 }
 
+// ---------------------------------------------------------------- benchmark (--benchmark) and tuning (--tune <fps>)
+// The same flight every time: QCKMIS1, the F-22 in the air on autolevel, one simulation step per drawn frame (so the
+// picture sequence does not depend on the speed), no vsync. Benchmark: 600 frames in the cockpit and 600 outside;
+// the average and the slowest 1 % go to the screen and to benchmark.txt. Tuning: from the finest settings down, 360
+// frames each, until the average holds the target; the result goes into the settings and tune.txt (for the launcher).
+struct TuneLevel { bool hd; int tex; bool sky, shadows; };
+const TuneLevel TUNE[] = {{true, 100, true, true}, {true, 75, true, true}, {false, 75, true, true}, {false, 50, true, false},
+                          {false, 25, false, false}, {false, 0, false, false}};
+struct Bench {
+  bool on = false;
+  int target = 0;                                    // tuning: the FPS to hold (0: benchmark)
+  int frame = 0, level = 0;
+  std::vector<double> times;
+  double lastFps = 0;
+  bool done = false;
+  std::string result;
+} gBench;
+bool benchOn() { return gBench.on; }
+void benchApply(const TuneLevel& L) {
+  gMenu.settings.texDist = L.tex; gMenu.settings.skyHigh = L.sky; gPort.shadows = L.shadows;
+  if (gMenu.settings.hdTex != L.hd) {
+    gMenu.settings.hdTex = L.hd; gHdTex = L.hd;
+    if (gModels) gModels->reloadTextures();
+    if (gTerrain.tiles) gTerrain.uploadTiles();
+  }
+}
+void benchStart() {                                  // the F-22 in the air, level, at full thrust
+  sim::Unit* P = W.player;
+  if (!P) return;
+  P->pos.y = W.groundWU(P->pos.x, P->pos.z) + 900; P->onGround = false; P->wasAirborne = true;
+  W.f = sim::dirOf(P->hdg, 0); W.up = {0, 1, 0}; W.v = W.f * 1.0; W.yawR = W.pitchR = W.rollR = 0;
+  W.gearWantUp = true; W.gearPos = 64;
+  W.throttleKey(100);
+  W.toggleAutopilot(1);
+  if (gBench.target) benchApply(TUNE[0]);
+}
+double avgFps(const std::vector<double>& t, size_t from = 0) {
+  double s = 0;
+  for (size_t i = from; i < t.size(); i++) s += t[i];
+  return s > 0 ? (t.size() - from) / s : 0;
+}
+// one frame of it: the step, the view; false when it is over
+bool benchFrame(double dt) {
+  const int WARM = 30, BENCH = 1200, LEVEL = 360;
+  int f = gBench.frame++;
+  if (f >= WARM) gBench.times.push_back(dt);
+  if (!gBench.target) {
+    if (f == WARM + BENCH / 2) selectView(2, false);   // outside for the second half
+    if (f < WARM + BENCH) return true;
+    std::vector<double> t(gBench.times.begin() + 1, gBench.times.end());
+    std::sort(t.begin(), t.end(), std::greater<double>());
+    size_t n = std::max<size_t>(1, t.size() / 100);
+    double slow = 0;
+    for (size_t i = 0; i < n; i++) slow += t[i];
+    double avg = avgFps(gBench.times, 1), low = n / slow;
+    char line[300], when[40];
+    time_t now = time(nullptr);
+    strftime(when, sizeof when, "%Y-%m-%d %H:%M", localtime(&now));
+    std::snprintf(line, sizeof line, "%s  %dx%d  %.0f FPS (%s), %.0f FPS (%s)  HD %s, terrain %d%%, sky %s, shadows %s", when, gW, gH, avg, "average", low,
+                  "slowest 1%", gMenu.settings.hdTex ? "on" : "off", gMenu.settings.texDist, gMenu.settings.skyHigh ? "high" : "low", gPort.shadows ? "on" : "off");
+    if (FILE* o = std::fopen((exeDir() + "\\benchmark.txt").c_str(), "a")) { std::fprintf(o, "%s\n", line); std::fclose(o); }
+    char shown[200];
+    std::snprintf(shown, sizeof shown, "%s: %.0f FPS %s, %.0f FPS %s", T("Benchmark"), avg, T("average"), low, T("slowest 1%"));
+    gBench.result = shown;
+    return false;
+  }
+  // tuning
+  int k = f - WARM;
+  if (k > 0 && k % (LEVEL / 2) == 0) selectView(gSlot == 1 ? 2 : 1, false);
+  if (k < LEVEL) return true;
+  gBench.lastFps = avgFps(gBench.times, 1);
+  int nl = int(sizeof TUNE / sizeof TUNE[0]);
+  if (gBench.lastFps >= gBench.target || gBench.level == nl - 1) {
+    const TuneLevel& L = TUNE[gBench.level];
+    gMenu.settings.hdTex = L.hd; gMenu.settings.texDist = L.tex; gMenu.settings.skyHigh = L.sky;
+    gMenu.saveSettings();
+    portSet("shadows", L.shadows);
+    if (FILE* o = std::fopen((exeDir() + "\\tune.txt").c_str(), "w")) {
+      std::fprintf(o, "%d %d %d %d %d %d %.0f\n", gBench.lastFps >= gBench.target, gBench.target, L.hd, L.tex, L.sky, L.shadows, gBench.lastFps);
+      std::fclose(o);
+    }
+    return false;
+  }
+  benchApply(TUNE[++gBench.level]);
+  gBench.frame = WARM - 10;                          // a few frames for the new textures to settle
+  gBench.times.clear();
+  return true;
+}
+
+// ---------------------------------------------------------------- the settings the launcher left (f22native.ini [f22]); the command line can override them
+void readPort(std::string& resPath, std::string& exePath) {
+  gPort.shadows = portGet("shadows", 1) != 0;
+  gPort.ils = portGet("ils", 1) != 0;
+  gPort.msgLog = portGet("msglog", 1) != 0;
+  gPort.taxiSteer = portGet("taxisteer", 1) != 0;
+  gPort.hudKeys = portGet("hudkeys", 1) != 0;
+  gPort.cheat = portGet("cheat", 0) != 0;
+  gSunSoft = portGet("sunsoft", 1) != 0;
+  osd::fps = portGet("fps", 0) != 0;
+  gAiVm = portGet("aivm", 1) != 0;
+  gNoIntro = portGet("intro", 1) == 0;
+#ifndef __ANDROID__
+  int w = portGet("width", 0), h = portGet("height", 0);
+  if (w >= 640 && h >= 400 && w <= 7680 && h <= 4320) { gW = w; gH = h; }
+  std::string d = portGetStr("gamedir");             // UTF-8; the file functions take the ANSI code page
+  if (!d.empty()) {
+    wchar_t wd[MAX_PATH];
+    char ad[MAX_PATH * 2];
+    MultiByteToWideChar(CP_UTF8, 0, d.c_str(), -1, wd, MAX_PATH);
+    WideCharToMultiByte(CP_ACP, 0, wd, -1, ad, sizeof ad, nullptr, nullptr);
+    std::string a = ad;
+    if (!a.empty() && a.back() != '\\') a += '\\';
+    resPath = a + "RESOURCE.RES"; exePath = a + "F22.EXE";
+  }
+#else
+  (void)resPath; (void)exePath;
+#endif
+  std::string lang = portGetStr("language");
+#ifdef __ANDROID__
+  lang_load(androidLangDir().c_str(), lang.c_str());     // portui's Lang.install puts them there
+#else
+  lang_load((exeDir() + "/lang").c_str(), lang.c_str());
+#endif
+}
+
 #ifdef __ANDROID__
 int gameMain() {
   HINSTANCE inst = nullptr; (void)inst;
 #else
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
+  {                                                  // no options (or --launcher): the launcher; --play and the others: the game
+    bool launcher = __argc == 1;
+    for (int i = 1; i < __argc; i++) if (!std::strcmp(__argv[i], "--launcher")) launcher = true;
+    if (launcher) return launcherMain();
+  }
 #endif
   std::string resPath, exePath;
   bool exeTest = false;
+  readPort(resPath, exePath);
   for (int i = 1; i < __argc; i++) {
     std::string a = __argv[i];
     if (a == "--res" && i + 1 < __argc) resPath = __argv[++i];
@@ -2548,6 +2817,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     else if (a == "--menutest") gMenuTest = true;
     else if (a == "--flowtest") gFlowTest = true;
     else if (a == "--nointro") gNoIntro = true;
+    else if (a == "--play") {}                         // the launcher's Play: the settings above
+    else if (a == "--touch-edit") { gNoIntro = true; gTouchEditStart = true; }   // Android: the launcher's "Move and resize the buttons"
+    else if (a == "--benchmark") { gBench.on = true; gDirect = true; gNoIntro = true; gMission = "QCKMIS1"; }
+    else if (a == "--tune" && i + 1 < __argc) { gBench.on = true; gBench.target = std::max(10, std::atoi(__argv[++i])); gDirect = true; gNoIntro = true; gMission = "QCKMIS1"; }
     else if (a == "--aivm") gAiVm = true;
     else if (a == "--native-ai") gAiVm = false;
     else if (a == "--hd") gForceHd = true;
@@ -2654,10 +2927,12 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   androidRegisterWndProc(wndProc);
   gW = androidWidth(); gH = androidHeight();
   gAutotest = false;
+  if (gBench.on) androidSwapInterval(0);                 // the benchmark: as fast as it goes
 #else
   WNDCLASSW wc = {};
   wc.style = CS_OWNDC; wc.lpfnWndProc = wndProc; wc.hInstance = inst;
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.lpszClassName = L"F22Native";
+  wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
   RegisterClassW(&wc);
   RECT r = {0, 0, gW, gH};
   AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
@@ -2677,13 +2952,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   wglMakeCurrent(dc, ctx);
   wglDeleteContext(tmp);
   if (!loadGL()) { MessageBoxW(gWnd, L"Missing OpenGL functions.", L"F-22", MB_ICONERROR); return 1; }
-  if (auto swap = reinterpret_cast<PFNWGLSWAPINTERVALEXTPROC>(wglGetProcAddress("wglSwapIntervalEXT"))) swap(1);
+  if (auto swap = reinterpret_cast<PFNWGLSWAPINTERVALEXTPROC>(wglGetProcAddress("wglSwapIntervalEXT"))) swap(gBench.on ? 0 : 1);   // benchmark: as fast as it goes
 
 #endif
   gR.init();
   gR.initSky(gRes);
   gHud.init();
-  gAudioOn = gSoundTest || !(gAutotest || gMenuTest || gFlowTest || gTopdown);
+  gAudioOn = gSoundTest || !(gAutotest || gMenuTest || gFlowTest || gTopdown || gBench.on);
   if (gAudioOn && !gAudio.init(gRes)) gAudioOn = false;
   std::vector<int16_t> rec;
   if (gSoundTest) gAudio.record = &rec;
@@ -3041,6 +3316,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     return bad ? 1 : 0;
   }
   if (gDirect && !startMission(gMission)) return 1;
+  if (gBench.on) {
+    benchStart();
+    if (gMenu.settings.fullscreen && !gFullscreen) toggleFullscreen(gWnd);
+  }
   if (!gDirect) menuMusic();
 
   AutoTest at;
@@ -3067,7 +3346,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     }
     applySettings();
 #ifdef __ANDROID__
+    applyAndroidSettings();
     touchSetMode(gApp == APP_FLIGHT ? 1 : 0);
+    if (gTouchEditStart) { gTouchEditStart = false; touchEdit(true, true); }
+    if (gMenu.settings.hdTex != gHdTex) {                 // HD textures from the in-game menu: re-upload of the loaded textures
+      gHdTex = gMenu.settings.hdTex;
+      if (gModels) gModels->reloadTextures();
+      if (gTerrain.tiles) gTerrain.uploadTiles();
+    }
 #endif
     if (gApp == APP_MENU) {
       int mx = -1, my = -1;
@@ -3093,7 +3379,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
       }
       gMenu.draw(*gScreen);
       gScreen->present(gW, gH);
-      SwapBuffers(dc);
+      present(dc, dt);
       continue;
     }
     if (gApp == APP_FLIGHT && !gAutotest) {             // joystick / game controller: bound buttons and throttle axes
@@ -3135,7 +3421,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
       W.say(t, 10);
     }
     // fixed 40 Hz simulation steps (like the original main loop, 0xF039)
-    if (gAutotest) {
+    if (gBench.on) {                                     // benchmark / tuning: one step per frame
+      static double doneAt = 0;
+      if (!gBench.done) {
+        snapshot(); W.step(readControls()); gFx.step(W); viewStep();
+        if (W.player) W.player->hp = W.player->maxhp;
+        if (!benchFrame(dt)) { gBench.done = true; doneAt = 0; if (gBench.target) gRunning = false; }
+      } else if ((doneAt += dt) > 8) gRunning = false;   // the result stays on the screen for a while (any key: at once)
+    } else if (gAutotest) {
       for (int k = 0; k < 4 && gRunning; k++) {          // accelerated: 4 steps per frame
         if (!at.tick()) gRunning = false;
         snapshot();
@@ -3144,14 +3437,15 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
         viewStep();
         audioStep();
       }
-    } else if (!gPaused) {
+    } else if (!gPaused && !gMenuOpen && !touchEditOn()) {
       acc += dt;
       int n = 0;
       acc += dt * (gTimeScale - 1);                     // F9..F12: in the original the game time advances this much per tick (0x61128)
       while (acc >= sim::STEP_S && n < 20 * gTimeScale) { snapshot(); W.step(readControls()); gFx.step(W); viewStep(); mfdZoomStep(); audioStep(); acc -= sim::STEP_S; n++; }
       if (n == 20 * gTimeScale) acc = 0;
+      if (gPort.cheat && W.player && !W.crashed) W.player->hp = W.player->maxhp;   // Ctrl+F9 (addition)
     }
-    gAlpha = (gAutotest || gPaused) ? 1.0 : std::clamp(acc / sim::STEP_S, 0.0, 1.0);
+    gAlpha = (gAutotest || gPaused || gBench.on) ? 1.0 : std::clamp(acc / sim::STEP_S, 0.0, 1.0);
     if (gTopdown) {                                      // debugging: top-down view above the airfield
       sim::Unit* rw = nullptr;
       for (auto& u : W.units) if (u.cls == sim::C_RUNWAY) { rw = &u; break; }
@@ -3184,7 +3478,16 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
       gR.whiteout(gR.sunGlare(gCamF));                        // 0x37dcf: the glare whitens everything
     }
     if (gAutotest && at.shot) { saveBMP(at.dir + "\\" + at.shotName + ".bmp", gW, gH); at.shot = false; }
-    SwapBuffers(dc);
+    if (gBench.on) {                                     // what is being measured, then the result
+      float px = std::max(16.0f, gH / 30.0f);
+      if (gBench.done && !gBench.target) osd::text(gBench.result, gW / 2.0f, gH * 0.42f, px * 1.2f, 0xFFFFFFFF, 1, true, true);
+      else if (gBench.target) {
+        char t[120];
+        std::snprintf(t, sizeof t, "%s  %d / %d", T("Measuring the settings"), gBench.level + 1, int(sizeof TUNE / sizeof TUNE[0]));
+        osd::text(t, gW / 2.0f, px, px, 0xFFFFFFFF, 1, true);
+      } else osd::text(T("Benchmark"), gW / 2.0f, px, px, 0xFFFFFFFF, 1, true);
+    }
+    present(dc, dt);
   }
   if (at.log) std::fclose(at.log);
   if (gSoundTest) {                                     // the mixer output to WAV (for verification)
